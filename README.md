@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.15.0**.
+La versione attuale è **v7.16.0**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -102,6 +102,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.16.0 (2026-11-30)
+
+- Allenamenti: copia l'allenamento completo di un altro giorno. Tornei: l'amministratore col tendino su una categoria vede quella categoria
 ### 🎉 Novità v7.15.0 (2026-11-25)
 
 - Tornei: il menu a tendina delle categorie non e' di chi non le vede tutte
