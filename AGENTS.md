@@ -297,6 +297,59 @@ Vue 3 + Vite (frontend) | FastAPI + SQLAlchemy (backend) | PostgreSQL 16 | Docke
       - **Una mutazione l'ho dovuta togliere perche' non discriminava, e la cosa conta piu' delle altre quattro**: `font-senza-metriche` (URL di `standardFontDataUrl` rotto) produceva **zero rossi**. Misurando: JPEG byte-identiche all'originale, zero richieste a `/pdfjs/standard_fonts/` nel log di nginx, testo perfettamente leggibile a schermo. Le asserzioni d'inchiostro non vedevano il difetto per due motivi sommati -- l'inchiostro e' dominato da righe di tabella e barre (vettori jsPDF, indipendenti dai font), **e** pdf.js non chiedeva proprio i file. Un'asserzione che non si muove davanti al difetto che dovrebbe vedere non e' un'asserzione: si toglie la mutazione o si scrive perche' non c'e'
     - **Tre difetti trovati dal test mentre veniva scritto, non dal build**: il MIME del worker (sopra); `@click="esportaPDFWeekend"` **senza parentesi** passava il `MouseEvent` come primo argomento, che con `formato = 'pdf'` di default funzionava per caso e sarebbe diventato un `formato` oggetto alla prima modifica; `grep -c ... || echo 0` stampava **due zeri** ("0\n0") perche' `grep -c` stampa gia' `0` e esce con status 1, e il confronto `= "0"` diventava rosso su un file pulito. **Altri due trovati dopo**: il wrapper restava **appeso** al timeout perche' mancava `Browser.close` + `chrome.kill('SIGKILL')` + `process.exit` (il WebSocket tiene vivo l'event loop, cosi' non arrivava ne' alla ripulitura dei dati di prova ne' al verdetto -- e lasciava 5 weekend e 3 fogli su DEV), e i nomi delle cartelle derivati dall'estensione davano `jpgs` nel `.cjs` e `jpegs` nel wrapper: il wrapper contava **zero JPEG mentre le JPEG c'erano tutte**
     - **Tre falsi verdi evitati scrivendolo**: `Runtime.callFunctionOn` senza `objectId`/`executionContextId` **non cade al momento giusto** ma restituisce un errore CDP che, se non propagato, lascia l'immagine mai analizzata con le asserzioni che non partono nemmeno -- l'`objectId` di `window` va chiesto **a ogni chiamata** perche' dopo un `Page.navigate` il contesto e' morto; il conteggio delle pagine lette dal PDF e' un **prerequisito asserito** (`pagine >= 1`), perche' un lettore che leggesse 0 pagine renderebbe vera ogni parita' d'aspect senza misurare niente; e i `POST` di semina vanno con lo **slash finale** (`/weekend/`, `/partite/`, `/convocazioni/`) perche' senza FastAPI risponde 307 e `curl` senza `-L` riceve un corpo **vuoto**, che sembra "il weekend non si crea" quando si era solo persa la risposta
+- **La «Lista Bloccata» dell'organizzatore e' un documento che esce dall'app, e vive in
+  `scripts/test/lista_bloccata/` + `scripts/test/verifica_lista_bloccata.sh`. NON e' una funzione
+  dell'app**: `grep -rlnE 'lista bloccata|ListaBloccata|lista_bloccata' frontend/src backend/app` e'
+  **vuoto** -- e' il PDF di *The Major League* che l'organizzatore passa da compilare, e la prima
+  versione di questi arnesi stava in `/tmp/opencode/lista_bloccata/`, cioe' destinata a sparire con la
+  sessione. Un comando solo: `scripts/test/verifica_lista_bloccata.sh [export.pdf]` (misurato il 30/11:
+  **254 passati / 0 falliti**). Non e' nella suite: vuole `pdftotext`, `pdftoppm`, PIL, `pdf-lib` e il
+  file dell'organizzatore, e non parla nemmeno con DEV
+  - **La catena e' il prodotto, non il generatore**: export della Lista Tornei dall'app ->
+    `leggi_roster_lista_bloccata.cjs` (parsing con `pdftotext -layout`, NESSUNA trascrizione a mano) ->
+    `compila_lista_bloccata.cjs` (pdf-lib scrive SOPRA il modulo originale) ->
+    `verifica_lista_bloccata.cjs` (il TESTO, `pdftotext -bbox`, parola per parola contro il roster) ->
+    `verifica_inchiostro_lista_bloccata.py` (la GRAFICA, poppler + PIL). Ognuno dei cinque passi da
+    solo sembra a posto; e' fra uno e l'altro che il foglio che parte in chat all'organizzatore diventa
+    plausibile e falso. Il parser **rifiuta** l'export se: il piede `Esportato il` non compare una sola
+    volta, i numeri di riga non sono 1..N in ordine, un `cognome+nome` si ripete (il parsing ha spezzato
+    male), un nome ha una forma sospetta, una data di nascita non e' dell'anno del torneo letto
+    dall'intestazione, o una data non esiste nel calendario. Il wrapper in piu' **rifiuta un export piu'
+    vecchio di `THOF_LISTA_MAX_GIORNI` (7)**: il piede e' l'unica prova che il roster non e' stantio, perche'
+    da qui il DB non e' raggiungibile
+  - **La geometria non e' a occhio e le larghezze si MISURANO**: i valori vengono dal flusso di contenuto
+    del PDF (oggetto 11, ASCII85 + Flate), cioe' quello che ReportLab ha davvero scritto; le uniche cose
+    cancellate del modulo sono le DUE linee verticali interne (274 e 434) e le QUATTRO etichette di colonna
+    (servono sei colonne al posto di quattro). Ogni stringa e' misurata con `font.widthOfTextAtSize` e
+    asserita dentro la propria colonna: **un cognome lungo non ci sta -> il programma muore**, non stampa
+    testo che esce dalla tabella. E' il giro `guardia-larghezze` del negative, dove il successo E' il
+    rifiuto (`PREREQUISITO: l'etichetta "DATA DI NASCITA" (80.4pt) non sta nella colonna 266..300`)
+  - **I due verificatori guardano due cose diverse, e il negative lo ASSERTA**:
+    `scripts/test/lista_bloccata/negative_lista_bloccata.sh`, **8 giri / 47 asserzioni**, ogni giro
+    asserisce prima che la mutazione ha cambiato i BYTE del sorgente (una copia di `compila`, mai il file
+    vero) e poi che **almeno un verificatore si e' mosso**: `linea-lasciata` muove solo l'inchiostro (1
+    rosso) e il testo sta verde a 0, `data-sbagliata` / `riga-mancante` / `baseline-spostata` muovono solo
+    il testo (20, 6, 100 rossi) e l'inchiostro sta a 0, `copertura-testata` e `tracimazione` li muovono
+    entrambi. Il verificatore della grafica **calibra sul modulo vuoto** (le linee del modulo valgono come
+    linee, il fondo riga come fondo riga) e chiede che **fuori dalla tabella i due rendering siano pixel
+    identici**: e' li' che stanno logo, titolo, sottotitolo e `Powered by`, e un riempimento che li copre e'
+    invisibile a `pdftotext`
+  - **PII: il roster sono venti ragazzi con nome, data di nascita e comune.** Il folder ha un `.gitignore`
+    proprio (`roster*.json`, `*.pdf`, `*.png`, `*.log`, `node_modules/`) non per ordine ma perche' un commit
+    distratto porterebbe i dati dei tesserati in un repository. Il roster **non ha un default nel codice**:
+    `compila` e i due verificatori muoiono se non glielo dai (`THOF_LISTA_ROSTER`), perche' un percorso
+    scritto a caso li' dentro significherebbe compilare il roster di un altro giro; il wrapper lo genera in
+    una cartella temporanea e se ne cancella la copia con la trap, il negative lo rigenera dall'export se
+    manca (misurato: gira 47/0 anche con `/tmp/opencode/lista_bloccata/` cancellata)
+  - **Due difetti miei nello spostarli, perche' sono la classe che si ripresenta.** (1) Le copie mutate
+    girono in `$TMP` e `require('pdf-lib')` si risolve **dalla cartella del file che esegue**, non da
+    quella dello script: tutti e otto i giri sono morti con `rc=1` e il log mostrava solo il banner
+    `Node.js v26.13.0` perche' la diagnostica era `tail -2`. Toppa: symlink di `node_modules` nella cartella
+    temporanea (non `NODE_PATH`, trattato come deprecato) **e** una riga di errore che nomina la causa --
+    `un rc senza causa e' letto come un verdetto sull'app`. (2) Il wrapper risolveva la cartella dei tool
+    come **la propria** (`scripts/test` invece di `scripts/test/lista_bloccata`) e proponeva `npm ci` nella
+    directory sbagliata: ora `DIR` punta ai tool e il wrapper **asserisce che i quattro file ci siano** prima di
+    fidarsi di un suo `ok`
 - **La lavagna tattica ha QUATTRO serializzazioni dello stesso elemento, ed è lì che "si rompe a ogni modifica"**: il file è `frontend/public/lavagna-20250702.html` (~1150 righe), un IIFE autonomo dentro un iframe, e un tipo nuovo va scritto in **tutti e quattro** i posti — `getElements` (riga ~358), `loadElement` (~484), `drawElementsCanvas` in `Allenamenti.vue` (~728) e la **lista bianca del payload** in `saveDataToServer` (~1415). Dimenticarlo in uno produce un oggetto che c'è a schermo e non nel documento, o che **sparisce alla riapertura in silenzio**: `doLoadElements` fa `if(newEl) add(newEl)` e il `console.error` scatta solo sulle eccezioni, quindi non compare nessuna riga in console. Misurato il 25/11/2026 (guard-rail col browser **162 passati / 0 falliti / console vuota** + `scripts/test/misura_serializzazioni_lavagna.py` **0 buchi**): oggi le quattro sono allineate su 23 tipi di elemento, dipinti da 22 pulsanti della palette — è lo stato che il guard-rail deve difendere, non una proprietà permanente
   - **`getElements` ha DUE catene `if/else` separate, non una**: la prima (~365-390) decide **come leggere il colore** dal nodo Konva (`firstStroke`/`firstFill`/`firstFillOf` a seconda del tipo), la seconda (~394 in poi) decide la **geometria** (`size`, `w`, `h`, `x1..y2`). Per questo `else if(tipo==='cone'){` compare due volte anche dentro la sola funzione, e `else if(tipo==='ring'){` compare due volte nel file: un `sed` sul testo intero colpisce il ramo sbagliato e chiama "una mutazione" un'altra cosa. **Aggiornare una catena e non l'altra è il difetto reale**: l'oggetto nasce senza colore o senza misura, e continua a esistere
   - **Il `tipo` serializzato viene da `child.getAttr('dataElement')` (riga 393), non dalle catene**: rinominare un ramo di `getElements` **non** fa sparire l'elemento dal payload, gli toglie il colore o la misura. Conseguenza sui negative test, trovata perché il runner si è bloccato: l'aspettativa originale del caso `getelements` ("`nessun tipo si perde nel salvataggio`" doveva diventare rossa) era **impossibile da soddisfare**, e sarebbe rimasta un falso verde se non avessi letto il sorgente. Per il tipo che sparisce davvero c'è il caso `whitelist`, che colpisce la lista bianca

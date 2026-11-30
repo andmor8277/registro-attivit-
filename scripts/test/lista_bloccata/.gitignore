@@ -1,0 +1,10 @@
+# Tutto cio' che questo strumento PRODUCE resta fuori da git.
+# Il motivo non e' ordine: roster*.json sono nomi, date di nascita e comuni di ragazzi (PII), e i PDF
+# compilati contengono lo stesso roster piu' il foglio dell'organizzatore. Un commit distratto di uno di
+# questi file porterebbe i dati dei tesserati in un repository.
+node_modules/
+roster*.json
+*.pdf
+*.png
+*.log
+neg.*
