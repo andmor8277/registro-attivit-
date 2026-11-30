@@ -340,7 +340,8 @@ Vue 3 + Vite (frontend) | FastAPI + SQLAlchemy (backend) | PostgreSQL 16 | Docke
     `compila` e i due verificatori muoiono se non glielo dai (`THOF_LISTA_ROSTER`), perche' un percorso
     scritto a caso li' dentro significherebbe compilare il roster di un altro giro; il wrapper lo genera in
     una cartella temporanea e se ne cancella la copia con la trap, il negative lo rigenera dall'export se
-    manca (misurato: gira 47/0 anche con `/tmp/opencode/lista_bloccata/` cancellata)
+    manca (misurato: gira 47/0 anche senza nessun roster gia' pronto in giro, perche' lo rigenera
+    dall'export nella cartella temporanea del run, e la pila vecchia di /tmp e' stata archiviata)
   - **Due difetti miei nello spostarli, perche' sono la classe che si ripresenta.** (1) Le copie mutate
     girono in `$TMP` e `require('pdf-lib')` si risolve **dalla cartella del file che esegue**, non da
     quella dello script: tutti e otto i giri sono morti con `rc=1` e il log mostrava solo il banner
