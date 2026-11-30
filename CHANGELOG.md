@@ -449,3 +449,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Allenamenti: copia l'allenamento completo di un altro giorno. Tornei: l'amministratore col tendino su una categoria vede quella categoria
+
+## [7.17.0] - 2026-11-30
+
+### Added
+- PDF allenamenti: gli elementi escono alla scala della lavagna che il mister ha sullo schermo, non di una lavagna da 800 px

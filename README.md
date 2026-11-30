@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.16.0**.
+La versione attuale è **v7.17.0**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -103,6 +103,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.17.0 (2026-11-30)
+
+- PDF allenamenti: gli elementi escono alla scala della lavagna che il mister ha sullo schermo, non di una lavagna da 800 px
 ### 🎉 Novità v7.16.0 (2026-11-30)
 
 - Allenamenti: copia l'allenamento completo di un altro giorno. Tornei: l'amministratore col tendino su una categoria vede quella categoria
