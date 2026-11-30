@@ -926,6 +926,24 @@ const LEGGI = `(() => {
   // Le asserzioni qui sotto non riguardano cosa RESTITUISCE il server (quelle sono
   // test_tornei_scope.sh, 69 asserzioni): riguardano cosa CHIEDE la pagina. Sono due difetti diversi,
   // e questo e' l'unico posto dove il secondo si puo' vedere
+  // «di sua iniziativa» vuol dire SENZA nessuna interazione precedente. Il registratore e' cumulativo e i
+  // blocchi sopra hanno gia' aperto la rotta di categoria e premuto l'interruttore: misurato il 30/11/2026
+  // la terza richiesta catturata qui era `categoria_id=19&scope=tutte_categorie`, partita perche' il TEST
+  // stesso aveva aperto /tornei/19 (e li' lo scope giusto E' tutte_categorie, dopo la toppa del 30/11) --
+  // non perche' la pagina lo chieda da sola. L'asserzione sarebbe stata rossa per colpa dei blocchi
+  // precedenti. Si ricarica e si guarda la PRIMA richiesta di un caricamento pulito
+  await evalJS('location.reload()')
+  let primeCatturate = []
+  for (let i = 0; i < 60; i++) {
+    primeCatturate = await evalJS(`(window.__req || []).filter(u => /\\/api\\/tornei\\/\\?/.test(u)).map(u => u.split('?')[1])`)
+    // non basta "la richiesta e' partita": le asserzioni che seguono leggono il DOM (interruttore, nota,
+    // numero di card). Letto appena arriva la risposta, il Vue non ha ancora dipinto niente e "le card ci
+    // sono comunque" diventa rosso per la corsa, non per l'app -- visto il 30/11/2026, dopo aver aggiunto
+    // il reload. Si aspetta anche il vetro
+    const nCardCarico = await evalJS(`document.querySelectorAll('.torneo-card').length`)
+    if (primeCatturate.length && nCardCarico > 0) break
+    await sleep(300)
+  }
   const scopePrima = await evalJS(`(() => {
     const rq = (window.__req || []).filter(u => /\\/api\\/tornei\\/\\?/.test(u)).map(u => u.split('?')[1])
     const cb = document.querySelector('.filtro-check input[type=checkbox]')
@@ -943,10 +961,20 @@ const LEGGI = `(() => {
   // capire se la colpa e' della pagina o del registratore. E' successo il 25/11/2026, e la risposta era
   // "della pagina": `getTornei` ha una whitelist di parametri e scartava `scope` in silenzio
   console.log('  richieste /api/tornei/ catturate:', JSON.stringify(scopePrima.query))
+  // LA prima richiesta, non "una qualunque del giro": e' l'unica che la pagina fa da sola, senza
+  // filtri scelti dal test e senza l'interruttore gia' premuto. Le due asserzioni sotto valgono solo
+  // se quella richiesta e' davvero un carico senza filtri, e questo lo si asserisce, non lo si suppone
+  const PRIMA = (scopePrima.query || [])[0] || ''
+  // ck(nome, REALE, ATTESO): in questo file non esiste ckVero, quindi il dettaglio va stampato a parte e
+  // non messo al posto dell'atteso -- scritto lì, il confronto booleano-vs-stringa era rosso per definizione
+  const primaPulita = PRIMA !== '' && !/categoria_id=|(^|&)da=|(^|&)a=/.test(PRIMA)
+  console.log('  prima richiesta del carico:', JSON.stringify(PRIMA))
+  ck('la prima richiesta del carico non ha filtri (premise: senza di essa "di sua iniziativa" non significa niente)',
+     primaPulita, true)
   ck('la pagina chiede i tornei con scope=mie_categorie',
-     scopePrima.query.some(q => /scope=mie_categorie/.test(q)), true)
+     /scope=mie_categorie/.test(PRIMA), true)
   ck('e non chiede scope=tutte_categorie di sua iniziativa',
-     scopePrima.query.some(q => /scope=tutte_categorie/.test(q)), false)
+     /scope=tutte_categorie/.test(PRIMA), false)
   ck("a un responsabile l'interruttore \"tutte le categorie\" compare (a un mister no: lo vede ui_convocazioni_torneo)",
      scopePrima.haCheckbox, true)
   ck("l'interruttore si chiama \"Tutte le categorie della società\"",
@@ -985,6 +1013,97 @@ const LEGGI = `(() => {
   // nessuno se ne accorgerebbe: qui si asserisce che il documento è ancora dipinto dopo il cambio
   ck("e dopo il cambio i calendari restano dipinti (nessuna pagina bianca)",
      scopeDopo.card > 0, true)
+
+  console.log('\n--- il tendino delle categorie (il caso del titolare, 30/11/2026) ---')
+  // «l'admin, quando cambia categoria deve vedere la categoria selezionata». Prima della toppa partiva
+  // `scope=mie_categorie&categoria_id=<scelta>` e il server intersecava le categorie dell'utente con la
+  // categoria chiesta: per l'admin id 15 di PROD (UNA categoria, 2018) era lista vuota -> pagina bianca.
+  // Il guard-rail deterministico (prova_sezioni_tornei.cjs, blocco "richiesta al server") esegue la vera
+  // `carica()` e copre i parametri; quello che NON puo' vedere e' che `@change="carica"` sia ancora
+  // agganciato al <select>, perche' la funzione la chiama lui. Quello si vede solo qui.
+  //
+  // Cosa qui NON si riproduce, e va detto: il responsabile di prova NON ha categorie assegnate (misurato
+  // sopra, riga "a chi non è filtrato"), quindi per lui il server non filtra e la pagina bianca di id 15
+  // non comparirebbe nemmeno con il difetto rimesso. Cio' che discrimina e' la QUERY: prima della toppa
+  // era `scope=mie_categorie&categoria_id=...`, adesso `scope=tutte_categorie&categoria_id=...`.
+  const tendinoPrima = await evalJS(`(() => {
+    const cb = document.querySelector('.filtro-check input[type=checkbox]')
+    // stato pulito: il tendino dev'essere l'unica cosa mossa, altrimenti scope=tutte_categorie arriverebbe
+    // dall'interruttore e l'asserzione sotto sarebbe verde per la ragione sbagliata
+    if (cb && cb.checked) cb.click()
+    const s = document.querySelector('.filtri .select-filtro')
+    if (!s) return null
+    return {
+      opzioni: [...s.options].filter(o => o.value !== '' && !isNaN(Number(o.value)))
+        .map(o => ({ id: o.value, testo: o.innerText.replace(/\\s+/g, ' ').trim() })),
+      sezioniPrima: [...document.querySelectorAll('.categoria-intestazione')]
+        .map(h => h.innerText.replace(/\\s+/g, ' ').trim())
+    }
+  })()`)
+  ck('il tendino offre categorie selezionabili (oltre a "Tutte le categorie")',
+     !!tendinoPrima && tendinoPrima.opzioni.length > 0, true)
+  console.log('  sezioni prima del tendino:', JSON.stringify(tendinoPrima && tendinoPrima.sezioniPrima))
+
+  // Il bersaglio NON puo' essere "la prima option". Se quella categoria non ha tornei iscritti il server
+  // risponde [] e le tre asserzioni sul vetro ("una sola sezione", "la sezione e' quella scelta", "le card
+  // ci sono") diventano rosse per un motivo che non c'entra niente con il difetto presidiato: la pagina
+  // bianca di id 15 era la lista vuota perche' il filtro INTERSECAVA le categorie dell'utente, non perche'
+  // la categoria fosse vuota di suo. Misurato il 30/11/2026: scegliendo "2010 - Black UNDER 17" (zero
+  // tornei) le sezioni dipinte erano 0 e i tre rossi accusavano l'app. Si sceglie una categoria che i tornei
+  // li ha, incrociando le option con le sezioni dipinte PRIMA di toccare il tendino
+  const bersaglio = tendinoPrima
+    ? (tendinoPrima.opzioni.find(o => (tendinoPrima.sezioniPrima || []).some(t => t.indexOf(o.testo) === 0)) || null)
+    : null
+  if (tendinoPrima && tendinoPrima.opzioni.length && !bersaglio) {
+    // nessun bersaglio possibile: le asserzioni sotto non girerebbero, e il verde del blocco sarebbe vuoto
+    ck('una categoria del tendino ha tornei da filtrare (senza di essa il blocco sul vetro non misura niente)',
+       true, false)
+    console.log(`       sezioni dipinte: ${JSON.stringify(tendinoPrima.sezioniPrima)} — nessuna coincide con le `
+      + `${tendinoPrima.opzioni.length} option del tendino`)
+  }
+  if (bersaglio) {
+    // Un `change` VERO, non il v-model cambiato a mano: `@change="carica"` ascolta quell'evento, ed e'
+    // l'evento che un dito produce scegliendo dalla lista. La lista nativa di un <select> non si puo'
+    // aprire con Input.dispatchMouseEvent in headless, quindi l'evento lo si dispatcha: resta la
+    // differenza fra "l'evento c'e'" (qui) e "l'ho chiamato io a mano" (el.value = x e basta)
+    const mossa = await evalJS(`(() => {
+      const s = document.querySelector('.filtri .select-filtro')
+      if (!s) return 'nessun select'
+      s.value = ${JSON.stringify(bersaglio.id)}
+      s.dispatchEvent(new Event('change', { bubbles: true }))
+      return s.value
+    })()`)
+    ck('il tendino accetta la scelta (' + bersaglio.testo + ')', mossa, String(bersaglio.id))
+    await sleep(1800)
+    const dopoTendino = await evalJS(`(() => ({
+      query: (window.__req || []).filter(u => /\\/api\\/tornei\\/\\?/.test(u)).map(u => u.split('?')[1]),
+      sezioni: [...document.querySelectorAll('.categoria-intestazione')]
+        .map(h => h.innerText.replace(/\\s+/g, ' ').trim()),
+      card: document.querySelectorAll('.torneo-card').length,
+      titoloInterruttore: (document.querySelector('.filtri .filtro-check') || {}).title || ''
+    }))()`)
+    console.log('  richieste /api/tornei/ catturate:', JSON.stringify(dopoTendino.query))
+    const idSicuro = String(bersaglio.id).replace(/[^0-9]/g, '')
+    ck('scegliendo una categoria la richiesta chiede QUELLA categoria e scope=tutte_categorie, nella STESSA query',
+       dopoTendino.query.some(q => /scope=tutte_categorie/.test(q)
+         && new RegExp('(^|&)categoria_id=' + idSicuro + '(&|$)').test(q)), true)
+    ck('e la scelta non viene dipinta come se fosse "tutte le categorie": una sola sezione',
+       dopoTendino.sezioni.length, 1)
+    ck('la sezione dipinta e\' quella della categoria scelta',
+       dopoTendino.sezioni.length === 1 && dopoTendino.sezioni[0].indexOf(bersaglio.testo) === 0, true)
+    ck('e le card restano dipinte (non è la pagina bianca del 30/11)',
+       dopoTendino.card > 0, true)
+    // Il `title` dell'interruttore: con il tendino su una categoria nessuna delle due frasi storiche era
+    // vera ("tutti i tornei della societa'" / "solo i tornei delle tue categorie"). Un mouse-over che
+    // mente e' la stessa classe del badge "4 gare" falso
+    ck('il mouse-over dell\'interruttore nomina la categoria scelta invece di dire una delle due frasi vecchie',
+       /La lista mostra la categoria scelta/.test(dopoTendino.titoloInterruttore)
+       && dopoTendino.titoloInterruttore.indexOf(bersaglio.testo) >= 0, true)
+    ck('e non dice "Stai vedendo tutti i tornei della società" mentre ne mostra una sola',
+       /Stai vedendo tutti i tornei della società/.test(dopoTendino.titoloInterruttore), false)
+  } else {
+    ck('il tendino era presente da provare (senza di esso le asserzioni sopra non girano)', false, true)
+  }
 
   console.log('\n--- console della pagina ---')
   const reali = erroriConsole.filter(e => !/favicon|DevTools|Download the Vue|Failed to load resource: the server responded with a status of 40/i.test(e))

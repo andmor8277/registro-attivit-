@@ -100,9 +100,7 @@
       <!-- Solo a chi puo' davvero vederli tutti (responsabili e segreteria). Un mister non lo vede e non
            puo' ottenerlo nemmeno chiamando l'API a mano: `scope=tutte_categorie` gli viene ignorato dal
            server. E' un filtro, non un permesso: il permesso e' in GET /tornei/ -->
-      <label v-if="puoVedereTutte" class="filtro-check" :title="vediTutte
-            ? 'Stai vedendo tutti i tornei della società'
-            : 'Stai vedendo solo i tornei iscritti alle tue categorie'">
+      <label v-if="puoVedereTutte" class="filtro-check" :title="titoloInterruttoreVediTutte">
         <input type="checkbox" v-model="vediTutte" @change="carica" />
         <span>Tutte le categorie della società</span>
       </label>
@@ -138,7 +136,7 @@
         Nessun torneo tra quelli delle tue categorie
         <template v-if="filtriAttivi.length"> con i filtri attivi ({{ filtriAttivi.join(', ') }})</template>.
       </template>
-      <template v-else>Nessun torneo inserito per ora.</template>
+      <template v-else>Nessun torneo<template v-if="filtriAttivi.length"> per i filtri attivi ({{ filtriAttivi.join(', ') }})</template> inserito per ora.</template>
     </div>
 
     <!-- Prima le categorie, come fa la programmazione partite del weekend: la sezione "2016 - Pulcini"
@@ -747,7 +745,41 @@ const puoVedereTutte = computed(() =>
 // chi apre la pagina senza aver chiesto niente
 const vediTutte = ref(false)
 
-const scopeUsato = computed(() => (puoVedereTutte.value && vediTutte.value) ? 'tutte_categorie' : 'mie_categorie')
+// **Scegliere una categoria dal tendino e' gia' una scelta esplicita di "tutte le categorie".**
+// Decisione del titolare il 30/11/2026 sull'angolo morto lasciato dalla toppa del 25/11: «l'admin,
+// quando cambia categoria deve vedere la categoria selezionata». Misurato su PROD (admin id 15,
+// `admin=1`, UNA categoria = 27): tendino su "2016 - Pulcini" -> `carica()` mandava
+// `scope=mie_categorie&categoria_id=19` -> il server interseca le sue categorie ({27}) con il filtro
+// (19) -> lista vuota -> **pagina bianca**. Non era un permesso negato, era la pagina che chiedeva
+// una cosa e ne filtrava un'altra.
+//
+// `scope=tutte_categorie` qui NON allarga nulla: il backend lo ignora a chi non e' coperto da
+// `_vede_tutti_i_tornei` (misurato: il mister id 8 resta a 5 tornei anche chiedendolo), e per la
+// stessa persona l'interruttore a schermo lo manda gia'. La guardia del mister resta intatta perche'
+// la condizione e' `puoVedereTutte &&`, non "il filtro e' attivo": un mister che arriva a
+// `/tornei/26` scritto a mano continua a vedersi azzerare il filtro da `filtroCategoria`.
+const scopeUsato = computed(() => (puoVedereTutte.value && (vediTutte.value || filtroCategoria.value))
+  ? 'tutte_categorie' : 'mie_categorie')
+
+// Il `title` dell'interruttore deve dire cosa si sta vedendo DAVVERO. Con il tendino su una categoria
+// nessuna delle due frasi storiche e' vera: non si stanno vedendo "tutti i tornei della societa'"
+// (se ne vede una sola) e nemmeno "solo i tornei iscritti alle tue categorie" (la categoria scelta puo'
+// non essere tra le tue, ed e' il caso per cui la richiesta sopra passa a `tutte_categorie`). Un
+// mouse-over che mente e' la stessa classe del badge "4 gare" falso: nessuno lo legge abbastanza a
+// lungo da smentirlo, ma chi lo legge ci regola quello che fa.
+const titoloInterruttoreVediTutte = computed(() => {
+  const f = filtroCategoria.value
+  if (f) {
+    const c = categorieOperative.value.find(x => String(x.id) === String(f))
+    return 'La lista mostra la categoria scelta nel menu a tendina ('
+      + (c ? etichettaCategoria(c) : '#' + f) + '), che puo\' non essere tra le tue. '
+      + 'Questo interruttore serve quando il tendino e\' su "Tutte le categorie".'
+  }
+  return vediTutte.value
+    ? 'Stai vedendo tutti i tornei della società'
+    : 'Stai vedendo solo i tornei iscritti alle tue categorie'
+})
+
 
 // Le categorie di CHI GUARDA, per limitare le sezioni. Vengono da GET /categorie/mie e NON da
 // getCategorie(), che per admin e segreteria restituisce tutte le categorie della societa' (eccezione
@@ -841,13 +873,32 @@ const categoriaFiltro = ref(route.params.id && !isNaN(Number(route.params.id)) ?
 // Se la categoria richiesta non e' una sua il filtro si IGNORA, non si trasforma in lista vuota: resta il
 // filtro del server, che e' il permesso, e la pagina continua a mostrare le sue categorie. Una lista vuota
 // senza motivo e' il modo in cui un mister chiama l'organizzatore perche' crede di aver perso i tornei.
+//
+// Legge `mieCategorie` DIRETTAMENTE, non `categorieInVista`. Non e' una preferenza di stile: la guardia
+// delle sezioni `categorieInVista` legge `scopeUsato`, e `scopeUsato` legge QUESTA funzione da oggi. La
+// versione precedente di qui leggeva `categorieInVista` e quindi disegnava il cerchio
+// `scopeUsato -> filtroCategoria -> categorieInVista -> scopeUsato`.
+//
+// Come l'ho misurato, e cosa ho scritto male la prima volta: **quel cerchio era LATENTE, non attivo.**
+// `scopeUsato` fa `puoVedereTutte.value && (vediTutte.value || filtroCategoria.value)`, quindi per un
+// mister -- `puoVedereTutte` falso -- `filtroCategoria` non viene nemmeno valutata, e per chi invece la
+// valuta `filtroCategoria` esce a `return f` prima di toccare le sezioni. Nessuna ricorsione, e infatti
+// la pagina del 25/11 si e' sempre renderizzata. Il mio primo commento qui sopra diceva "ricorsione
+// infinita, pagina bianca": era un'affermazione piu' forte dei fatti, ed e' rimasta corretta perche' il
+// guard-rail l'ha smentita (caso L: eseguito su 10 stati fra ruoli e filtri, non ha mai visto un ciclo)
+// invece di essere confermata da me. La versione che girava nel browser era verde anche con il cerchio
+// nel codice -- per questo il guard-rail ora controlla ANCHE il grafo statico degli archi (caso M), che
+// un cerchio coperto da uno short-circuit lo vede comunque: e' il cerchio che si apre addosso al giorno
+// che qualcuno sposta una condizione, e a quel punto la pagina e' bianca davvero.
+//
+// "Quello che qui e' il fatto mio" e' anche la dipendenza giusta: il clamp dipende da QUALI CATEGORIE HO,
+// non da come l'interruttore a schermo le sta mostrando in questo momento.
 const filtroCategoria = computed(() => {
   const f = categoriaFiltro.value
   if (!f) return null
   if (puoVedereTutte.value) return f
-  const mie = categorieInVista.value
-  if (!mie) return null
-  return mie.includes(String(f)) ? f : null
+  if (!mieCategorie.value.length) return null
+  return mieCategorie.value.map(String).includes(String(f)) ? f : null
 })
 
 const daFiltro = ref('')

@@ -311,6 +311,17 @@ function clicConvocaRiga(nome) {
   // pezzo della correzione e nessun test API poteva vederlo.
   ck('il mister NON ha il menu a tendina delle categorie', p.selectFiltro, false)
   ck('il mister NON ha l\'interruttore "tutte le categorie della società"', p.checkboxTutte, false)
+  // Il rovescio dell'asserzione omonima di ui_tornei.cjs (li' il responsabile DEVE chiederlo, e solo dopo il
+  // click). Qui l'attore e' il mister, ed e' il posto giusto: la manomissione `scope-a-tutti` del negative
+  // salta la guardia su `puoVedereTutte`, e finche' il label esisteva solo nella pagina del responsabile il
+  // giro 5 sarebbe stato "MANCATO ROSSO" per colpa dell'elenco delle attese, non dell'app -- perche' sul
+  // responsabile quella mutazione non cambia niente. 30/11/2026, misurato sui due file
+  const reqM = await evalJS(`(window.__req || []).filter(u => /\\/api\\/tornei/.test(u)).map(u => (u.split('?')[1] || ''))`)
+  console.log('  richieste /api/tornei/ catturate al carico:', JSON.stringify(reqM))
+  ckVero('il registratore ha visto la richiesta dei tornei al carico (senza di che quella sotto sarebbe verde per assenza)',
+         Array.isArray(reqM) && reqM.length > 0, `catturate: ${JSON.stringify(reqM)}`)
+  ck('e non chiede scope=tutte_categorie di sua iniziativa',
+     (reqM || []).some(q => /scope=tutte_categorie/.test(q)), false)
   ck('e la pagina gli dice cosa sta vedendo e perche\'',
      p.tutteNote.some(n => /solo i tornei delle tue categorie/.test(n)), true)
   const sue = await evalJS(`(async () => {
@@ -465,6 +476,13 @@ function clicConvocaRiga(nome) {
          Array.isArray(reqX) && reqX.length > 0, `catturate: ${JSON.stringify(reqX)}`)
   ck('e al server non chiede una categoria che non segue',
      (reqX || []).some(q => /categoria_id=(?!19\b)\d+/.test(q)), false)
+  // `scope=tutte_categorie` NON e' un permesso, ma se la pagina lo mandasse lo starebbe chiedendo: la
+  // condizione della toppa del 30/11 e' `puoVedereTutte && (vediTutte || filtroCategoria)`, quindi a un
+  // mister deve restare `mie_categorie` anche con l'URL su una categoria. Il backend lo ignora (lo misura
+  // test_tornei_scope.sh), pero' un client che lo chiede e' l'altra meta' del "sembra che possa tutto" che
+  // il mister dei 2016 ha segnalato il 25/11
+  ck('e non si prende lo scope dell\'amministratore',
+     (reqX || []).some(q => /scope=tutte_categorie/.test(q)), false)
   await shot('05b-url-altra-categoria')
 
   // ==================================================== L'URL SENZA FILTRO (id non numerico)
@@ -491,6 +509,10 @@ function clicConvocaRiga(nome) {
          Array.isArray(reqN) && reqN.length > 0, `catturate: ${JSON.stringify(reqN)}`)
   ck('e non si inventa un filtro categoria che nessuno ha scelto',
      (reqN || []).some(q => /categoria_id=/.test(q)), false)
+  // Vale anche qui, che e' la navigazione senza nessun filtro in mano al mister: nessuna delle due strade
+  // deve portarlo a chiedere il giro del responsabile
+  ck('e nemmeno qui si prende lo scope dell\'amministratore',
+     (reqN || []).some(q => /scope=tutte_categorie/.test(q)), false)
   await shot('05c-senza-filtro')
 
   // =============================================================== IL DIRIGENTE
