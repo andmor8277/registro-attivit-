@@ -558,11 +558,10 @@ function drawCatalogoPreviews() {
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     const fieldMode = ex.campo_con_righe === 'half' ? 'half' : (ex.campo_con_righe === 'blank' ? 'blank' : 'full')
     const rect = drawFieldCanvas(ctx, canvas.width, canvas.height, fieldMode)
-    // Riferimento standard della lavagna tattica (800px full-field):
-    // gli oggetti hanno una scala base costante e perfettamente proporzionata al campo
-    const REF_BOARD_W = 800
-    const baseScale = canvas.width / REF_BOARD_W
-    drawElementsCanvas(ctx, ex.elementi, rect, baseScale, 1.0)
+    // Nessuna larghezza reale da passare: la miniatura non ha una lavagna montata dietro, e
+    // quindi resta sul riferimento standard. Passarla lo stesso, e non riscrivere la divisione:
+    // la regola delle dimensioni e' una sola (vedi scalaElementiExport)
+    drawElementsCanvas(ctx, ex.elementi, rect, scalaElementiExport(canvas.width), 1.0)
   })
 }
 
@@ -862,6 +861,30 @@ function drawFieldCanvas(ctx, W, H, fieldMode) {
     ctx.strokeRect(fx + fw, gY, gW, gH)
   }
   return { fx, fy, fw, fh }
+}
+
+// Riferimento storico delle dimensioni della lavagna: 800 px di stage. E' il numero che l'export
+// usava come UNICA scala, ed e' ancora il riferimento della miniatura del catalogo, che una lavagna
+// vera dietro non ce l'ha (e' un disegno di un esercizio salvato, non di una lavagna montata).
+const REF_BOARD_W = 800
+
+// Perche' una funzione e non la divisione scritta nei due punti d'uso: questa e' L'unica regola che
+// trasforma i pixel assoluti della lavagna nei pixel del documento, e il guard-rail
+// (scripts/test/misura_pdf_lavagna.cjs, e scripts/test/misura_serializzazioni_lavagna.py per la
+// parte statica) la ESTRAE e la ESEGUE invece di riscriverla. Un arnese che si rifacesse la formula
+// per conto suo misurerebbe la propria copia: verde anche con la regola sbagliata nel .vue.
+//
+// Perche' la larghezza reale e non un numero fisso: la lavagna dipinge gli elementi in PIXEL
+// ASSOLUTI (un giocatore e' 46.5 px a schermo a qualunque larghezza, misurato: 46.5x46.5 su stage
+// da 1010, 810, 610, 492 e 232 px) mentre il CAMPO riempie lo stage. La frazione di campo che un
+// oggetto occupa dipende dunque da quanto e' largo lo schermo, e il documento deve riportare la
+// scala a quella larghezza, non a 800.
+//
+// Il fallback NON e' un numero decorativo: senza una larghezza dichiarata (lavagna non ancora
+// montata, o miniatura del catalogo) si torna al riferimento di prima, non a undefined o a zero.
+function scalaElementiExport(canvasWidth, boardWidth) {
+  const W = (boardWidth && boardWidth > 0) ? boardWidth : REF_BOARD_W
+  return canvasWidth / W
 }
 
 // Disegna gli elementi della lavagna (coordinate % 0-100 sul campo) scalati con baseScale
@@ -1350,7 +1373,12 @@ function drawElementsCanvas(ctx, elementi, rect, baseScale, sizeBoost = 1) {
       ctx.rotate((rotation * Math.PI) / 180)
       ctx.scale(sX, sY)
       ctx.fillStyle = color
-      ctx.font = '20px sans-serif'
+      // 16px e Arial, non 20px sans-serif: la lavagna dipinge la stessa scritta con
+      // `Konva.Text({fontSize:16})` e il fontFamily di default di Konva e' Arial
+      // (lavagna-20250702.html, createTextEl). Erano due costanti indipendenti nei due renderer,
+      // e il testo era l'unico tipo a crescere del 25% nel documento: misurato 30/11/2026, a
+      // parita' di larghezza della lavagna il testo stava 1.23x la mediana degli altri tipi
+      ctx.font = '16px Arial'
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
       ctx.fillText(el.text || 'Testo', 0, 0)
@@ -1484,11 +1512,15 @@ async function exportPdf() {
     // Campo da calcio (stessa geometria della lavagna)
     const rect = drawFieldCanvas(ctx, canvasWidth, canvasHeight, fieldMode)
 
-    // Elementi proporzionati al campo: riferimento standard 800px coerente con la lavagna
-    const boardW = 800
-    // baseScale costante (canvasWidth/boardW): la lavagna NON ridimensiona gli
-    // elementi cambiando modalità campo (Metà/Vuoto), quindi non va scalato con rect.fw
-    drawElementsCanvas(ctx, ex.elementi, rect, canvasWidth / boardW)
+    // Elementi proporzionati al campo: la scala la decide la lavagna VERA, non un 800 fisso.
+    // Il riferimento era `canvasWidth / 800`, cioe' "la lavagna e' larga 800 px": falso quasi
+    // sempre, perche' la larghezza reale e' quella che la lavagna dichiara (boardWidth). Misurato
+    // il 30/11/2026 sulla lavagna vera (scripts/test/misura_pdf_lavagna.cjs, stesso arnese di
+    // scripts/test/verifica_ui_lavagna.sh) su stage da 1010/810/610/492/232 px: rapporto
+    // pdf/campo 1.30 / 1.05 / 0.79 / 0.64 / 0.30, cioe' gli oggetti raddoppiavano o dimezzavano
+    // la frazione di campo solo in base a quanto era largo lo schermo del mister.
+    const tb = (tacticalBoardRefs.value || [])[idx]
+    drawElementsCanvas(ctx, ex.elementi, rect, scalaElementiExport(canvasWidth, tb && tb.boardWidth))
 
     // Aggiungi immagine al PDF
     const imgData = exportCanvas.toDataURL('image/png')
