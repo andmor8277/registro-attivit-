@@ -10,6 +10,12 @@ export const getAllenamentiSettimane = (meseId) => api.get('/allenamenti/settima
 export const getAllenamentiGiorni = (giornoId) => api.get('/allenamenti/giorno/' + giornoId)
 export const getAllenamentiEsercizi = (giornoId) => api.get('/allenamenti/esercizio/' + giornoId)
 export const getAllenamentiGiornoByData = (categoriaId, data) => api.get('/allenamenti/giorno-by-data/' + categoriaId + '/' + data)
+// Le date che hanno davvero un allenamento (con conteggi), per il "copia da un altro giorno".
+// I parametri si passano come oggetto: `client.js` li mette nella query stringa, e una chiave non
+// elencata nel wrapper verrebbe scartata in silenzio (e' il difetto che il 25/11 rese inutile
+// l'interruttore "Tutte le categorie" nella pagina Tornei)
+export const getGiorniConEsercizi = (categoriaId, params = {}) =>
+  api.get('/allenamenti/giorni-con-esercizi/' + categoriaId, { params })
 export const getCatalogoEsercizi = (focus = '') => api.get('/allenamenti/catalogo' + (focus ? '?focus=' + focus : ''))
 export const getCatalogoEserciziNew = (focus = '') => api.get('/allenamenti/catalogo-new' + (focus ? '?focus=' + focus : ''))
 export const saveEsercizioToCatalogo = (data) => api.post('/allenamenti/catalogo-new', data)

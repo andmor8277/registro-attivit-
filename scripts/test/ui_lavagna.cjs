@@ -365,20 +365,50 @@ function analizzaStatica() {
   console.log(`  DATA-USATA=${g.data}`)
 
   async function clickBtnAzione(txt) {
-    const b = await evalJS(`(() => { const x = [...document.querySelectorAll('.day-actions .btn-action')]
-        .find(y => new RegExp(${JSON.stringify(txt)},'i').test(y.innerText)); if (!x) return null;
-      const r = x.getBoundingClientRect(); return {x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2)} })()`)
+    // Due difese che qui mancavano, entrambe gia' costate rossi falsi in altre pagine: (1) `scrollIntoView`,
+    // perche' la riga dei day-actions scorre e il centro di un pulsante puo' stare FUORI dal viewport --
+    // a quel punto il click a coordinate non colpisce niente e il test dichiara "il pulsante non apre
+    // niente" mentre e' il click a non arrivare (e' il gemello della toolbar della lavagna); (2) scartare
+    // gli elementi non visibili, perche' un duplicato `display:none` dello stesso markup ha il rettangolo
+    // a zero e il click partirebbe su (0,0)
+    const b = await evalJS(`(() => { const xs = [...document.querySelectorAll('.day-actions .btn-action')]
+        .filter(y => new RegExp(${JSON.stringify(txt)},'i').test(y.innerText) && y.offsetParent !== null);
+      if (!xs.length) return null; const x = xs[0];
+      x.scrollIntoView({block: 'center', inline: 'center'});
+      const r = x.getBoundingClientRect();
+      return {x: Math.round(r.x+r.width/2), y: Math.round(r.y+r.height/2), n: xs.length,
+              w: Math.round(r.width), h: Math.round(r.height)} })()`)
     if (!b) return false
+    if (!b.w || !b.h) return false   // rettangolo a zero: e' un duplicato hidden, non un pulsante da cliccare
     await clickReale(b.x, b.y); await sleep(900)
     return true
   }
   async function apriCard(i) {
+    // Le stesse due difese di `clickBtnAzione`, che qui mancavano e sono costate un rosso falso il
+    // 30/11/2026: senza `scrollIntoView` il centro di una card puo' stare FUORI dal viewport (la pagina
+    // e' lunga e il giro della copia ha appena scrollato su un'altra card), il click a coordinate non
+    // colpisce niente, la card RESTA quella di prima e la lettura sotto prende la lavagna SBAGLIATA —
+    // restituendo un numero plausibile ('2', cioe' gli elementi di "Copia Alfa") invece di '6'.
+    // Restituire l'id cliccato serve al chiamante per ASSERTIRE che la card attiva sia quella giusta
     const c = await evalJS(`(() => { const cs = [...document.querySelectorAll('.esercizio-card')];
       const c = cs[${i}]; if (!c) return null;
-      const r = c.getBoundingClientRect(); return {x: Math.round(r.x + r.width/2), y: Math.round(r.y + 24)} })()`)
+      c.scrollIntoView({block: 'center', inline: 'center'});
+      const r = c.getBoundingClientRect();
+      return {x: Math.round(r.x + r.width/2), y: Math.round(r.y + 24), w: Math.round(r.width),
+              h: Math.round(r.height), id: c.getAttribute('data-ex-id')} })()`)
     if (!c) return false
+    if (!c.w || !c.h) return false   // duplicato hidden: il click partirebbe su (0,0)
     await clickReale(c.x, c.y); await sleep(1500)
-    return true
+    return c.id
+  }
+  // COSA STA GUARDANDO la pagina adesso. `riascolta`/`leggiElementi` si agganciano all'iframe di
+  // `.esercizio-card.active`: se il click non ha attivato la card voluta la lettura NON fallisce,
+  // risponde la lavagna di un'altra card. Un read sull'iframe sbagliato deve diventare rosso, non un
+  // numero verosimile — e lo diventa solo se l'id attivo lo si legge PRIMA di chiedere gli elementi
+  async function cardAttiva() {
+    return await evalJS(`(() => { const cs = document.querySelectorAll('.esercizio-card.active');
+      const c = cs[0]; if (!c) return null; const i = c.querySelector('.esercizio-titolo');
+      return { id: c.getAttribute('data-ex-id'), titolo: i ? i.value : null, n: cs.length } })()`)
   }
 
   ckVero('il pulsante "Esercizio" c\'e\'', await clickBtnAzione('Esercizio'), 'nessun .btn-action con testo Esercizio')
@@ -401,9 +431,22 @@ function analizzaStatica() {
   // wrapper e iframe sono STESSA ORIGINE: si entra nell'iframe dal documento padre. Le funzioni della
   // lavagna NON sono raggiungibili (tutto dentro un IIFE, righe 84-1149): l'unico contratto e' il
   // postMessage, ed e' quello che questo test usa -- niente scorciatoie che il mister non puo' prendere
-  async function inIframe(body) {
+  // Quale lavagna leggere. Di default "la card attiva", ma quando si vuole la lavagna DI UNA CARD
+  // SPECIFICA si passa il suo `data-ex-id`: `.board-area` non ha `v-if`, quindi ogni card ha il SUO iframe
+  // montato e raggiungibile anche quando non e' attiva. Chiedere "gli elementi della card 0" all'iframe
+  // della card ATTIVA e' il modo in cui un click che non ha attivato niente restituisce un numero
+  // plausibile: e' il '2' (gli elementi di "Copia Alfa") al posto di '6' visto il 30/11/2026, e due
+  // lavagne rispondono allo stesso `getElements`. La scelta della card diventa un argomento, non una
+  // speranza. L'asserzione su QUALE card sia attiva resta, ma come claim sulla UI: vede il mister
+  function selettoreLavagna(cardId) {
+    if (cardId === undefined || cardId === null) return `document.querySelector(${JSON.stringify(SEL_ATTIVA)})`
+    return "(() => { const c = [...document.querySelectorAll('.esercizio-card')]" +
+      ".find(x => x.getAttribute('data-ex-id') === " + JSON.stringify(cardId) + ");" +
+      " return c ? c.querySelector('iframe[src*=\"lavagna-20250702\"]') : null })()"
+  }
+  async function inIframe(body, cardId) {
     return await evalJS(`(() => {
-      const f = document.querySelector(${JSON.stringify(SEL_ATTIVA)});
+      const f = ${selettoreLavagna(cardId)};
       if (!f) return {__noiframe: true};
       const w = f.contentWindow, d = f.contentDocument;
       const fr = f.getBoundingClientRect();
@@ -424,9 +467,9 @@ function analizzaStatica() {
   // Il conteggio dei messaggi elementsUpdated fa leggere SOLO la risposta a una richiesta appena
   // fatta. Il filtro su e.source e' indispensabile: con piu' lavagne montate, le altre rispondono allo
   // stesso tipo di messaggio e leggerebbero loro al posto della card attiva
-  async function riascolta() {
+  async function riascolta(cardId) {
     await evalJS(`(() => {
-      const f = document.querySelector(${JSON.stringify(SEL_ATTIVA)});
+      const f = ${selettoreLavagna(cardId)};
       window.__lav = {els: null, n: 0, ts: 0, da: f ? f.contentWindow : null};
       window.addEventListener('message', function(e){
         if (e.data && e.data.type === 'elementsUpdated' && e.source === window.__lav.da) {
@@ -437,9 +480,9 @@ function analizzaStatica() {
     })()`)
   }
   await riascolta()
-  async function leggiElementi() {
+  async function leggiElementi(cardId) {
     const prima = await evalJS('window.__lav.n')
-    await inIframe(`w.postMessage({type:'getElements'},'*'); return 1`)
+    await inIframe(`w.postMessage({type:'getElements'},'*'); return 1`, cardId)
     for (let i = 0; i < 50; i++) {
       const s = await evalJS('({n: window.__lav.n, els: window.__lav.els})')
       if (s && s.n > prima) return s.els
@@ -822,6 +865,361 @@ function analizzaStatica() {
   const tentato = await caricaEridividi([{ tipo: 'cone', x: 12, y: 12, colore: '#22c55e' }])
   ck('con modifiche non salvate il caricamento viene RIFIUTATO (non ti cancella il lavoro)',
     Array.isArray(tentato) ? tentato.length : -1, nPrima + 1)
+
+  // ───────────────────────── PARTE F2 ─────────────────────────
+  // La copia dell'allenamento COMPLETO di un altro giorno (30/11/2026). Questo e' l'unico posto dove si
+  // vede la ragione per cui gli esercizi copiati devono avere id NUOVI: la card e' il `:key` del v-for,
+  // e se Vue ne riusa una la sua lavagna resta montata con `canvasModifiedAt > canvasLoadedAt` -- il
+  // guardiano (riga 640 della lavagna) RIFIUTA il loadElements e l'allenamento copiato esce VUOTO a
+  // schermo senza una riga in console. Nessun test sul sorgente lo vede: qui si misura il vetro.
+  // La fonte si semina col POST (il wrapper ripristina l'intera categoria a fine run), perche' "il giorno
+  // da cui copiare" deve esistere nel DB PRIMA di premere, e i suoi id non arrivano nemmeno salvati:
+  // `save_allenamento` ha una lista bianca che li scarta, quindi l'unica prova degli id e' nel DOM.
+  console.log('\n--- F2. copia l\'allenamento completo di un altro giorno ---')
+
+  // La fonte va seminata DOVE il selettore la puo' mostrare. La modale chiede `da = oggi - N mesi` e
+  // `a = oggi + 1 mese`: la prima versione di questo giro seminava due giorni dopo il giorno aperto, cioe'
+  // nel 2027-02 (il mese di prova, libero per definizione) -- fuori finestra, e la modale giustamente non
+  // la mostrava. Non era l'app sbagliata: **un allenamento da cui copiare sta nel PASSATO** ("ripeto la
+  // seduta di venerdi'"). Quindi si cerca l'ultimo giorno di allenamento libero entro 45 giorni fa, e li'
+  // si semina. I giorni validi si leggono da `categorie/all` (ritorna una lista nuda): `/categorie/{id}`
+  // NON esiste, e chiamarlo con `.catch(() => ({}))` darebbe un verde che non misura niente
+  const dataFonte = await evalJS(`(async () => {
+    const H = {headers: {Authorization: 'Bearer ' + localStorage.getItem('token')}};
+    const cats = await (await fetch('/api/categorie/all', H)).json();
+    const c = (cats || []).find(function (x) { return String(x.id) === ${JSON.stringify(String(CAT))} });
+    if (!c) return {errore: 'categoria ${CAT} non trovata in /categorie/all'};
+    const giorni = String(c.giorni || '').split(',').map(function (x) { return parseInt(x, 10) })
+      .filter(function (x) { return !isNaN(x) });
+    if (!giorni.length) return {errore: 'categoria ${CAT} senza giorni di allenamento impostati'};
+    const p = function (n) { return String(n).padStart(2, '0') };
+    for (let k = 1; k <= 45; k++) {
+      const d = new Date(); d.setDate(d.getDate() - k);
+      if (giorni.indexOf(d.getDay()) === -1) continue;
+      const iso = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+      let n = 0;
+      try { const r = await (await fetch('/api/allenamenti/giorno-by-data/${CAT}/' + iso, H)).json(); n = r && r.esercizi ? r.esercizi.length : 0 }
+      catch (e) { n = 0 }
+      if (n === 0) return {iso: iso, giorni: giorni, giorniFa: k};
+    }
+    return {errore: 'nessun giorno di allenamento libero negli ultimi 45 giorni'};
+  })()`, { awaitPromise: true })
+  ckVero('c\'e\' un giorno di allenamento libero entro la finestra del selettore (dove seminare la fonte)',
+    !!(dataFonte && dataFonte.iso), dataFonte && dataFonte.errore)
+  const fonteISO = (dataFonte && dataFonte.iso) || ''
+  ckVero('la fonte e\' NEL PASSATO e il giorno aperto nel futuro (il gesto reale: copio una seduta gia\' fatta)',
+    /^\d{4}-\d{2}-\d{2}$/.test(fonteISO) && fonteISO < dataUsata, `fonte ${fonteISO}, target ${dataUsata}`)
+  console.log('       fonte seminata su ' + fonteISO + ' (' + (dataFonte && dataFonte.giorniFa) + ' giorni fa, giorni cat ' + JSON.stringify(dataFonte && dataFonte.giorni) + ')')
+
+  const EL = (tipo, x, y, colore) => ({ tipo, x, y, rotazione: 0, colore, numero: null, size: 26,
+    w: null, h: null, scaleX: null, scaleY: null, x1: null, y1: null, x2: null, y2: null, points: null, text: null })
+  const ESERCIZI_FONTE = [
+    { ordine: 1, titolo: 'Copia Alfa', descrizione: '', focus: 'tecnica', spazio: '', tempo: '',
+      campo_con_righe: 'full', elementi: [EL('cone', 20, 30, '#22c55e'), EL('ball', 60, 40, '#f59e0b')] },
+    { ordine: 2, titolo: 'Copia Beta', descrizione: '', focus: '', spazio: '', tempo: '',
+      campo_con_righe: 'full', elementi: [] },
+  ]
+  const semina = await evalJS(`(async () => {
+    const t = localStorage.getItem('token');
+    const r = await fetch('/api/allenamenti/', {method: 'POST',
+      headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + t},
+      body: JSON.stringify({categoria_id: ${CAT}, data: ${JSON.stringify(fonteISO)},
+                            esercizi: ${JSON.stringify(ESERCIZI_FONTE)}})});
+    return {status: r.status, corpo: r.ok ? null : (await r.text()).slice(0, 140)};
+  })()`, { awaitPromise: true })
+  ck('la fonte di copia e\' stata seminata (POST /allenamenti/)', semina && semina.status, 200)
+  if (semina && semina.corpo) console.log('       il POST ha risposto: ' + semina.corpo)
+
+  // prima domanda nuova: l'endpoint che dice QUALI giorni hanno esercizi. E' la sua prima esecuzione
+  // in assoluto (fin qui solo py_compile + il blocco estratto in prova_conta_giorni_allenamenti.py)
+  const listaApi = await evalJS(`(async () => { const t = localStorage.getItem('token');
+    const r = await fetch('/api/allenamenti/giorni-con-esercizi/${CAT}?da=2020-01-01&a=2035-12-31',
+      {headers: {Authorization: 'Bearer ' + t}});
+    if (!r.ok) return {errore: 'http ' + r.status};
+    return await r.json(); })()`, { awaitPromise: true })
+  ckVero('GET /allenamenti/giorni-con-esercizi risponde', !!(listaApi && !listaApi.errore && listaApi.giorni),
+    JSON.stringify(listaApi && listaApi.errore))
+  const voceFonte = listaApi && listaApi.giorni ? listaApi.giorni.find(g => g.data === fonteISO) : null
+  ckVero('il giorno seminato e\' nell\'elenco', !!voceFonte,
+    'date restituite: ' + JSON.stringify((listaApi && listaApi.giorni || []).map(g => g.data).slice(0, 6)))
+  if (voceFonte) {
+    ck('la voce dice quanti esercizi ha', voceFonte.n_esercizi, 2)
+    ck('la voce dice quanti elementi ha', voceFonte.n_elementi, 2)
+    ck('la voce nomina i titoli (il mister sceglie guardando, non provando)', voceFonte.titoli.join(','), 'Copia Alfa,Copia Beta')
+  }
+  ckVero('totale dice la stessa cosa che dice la lista',
+    !!(listaApi && listaApi.totale === (listaApi.giorni || []).length), `${listaApi && listaApi.totale} vs ${(listaApi && listaApi.giorni || []).length}`)
+
+  const idsPrima = await evalJS(`[...document.querySelectorAll('.esercizio-card')].map(c => c.getAttribute('data-ex-id'))`)
+  const nPrimaF2 = idsPrima.length
+  ckVero('ci sono esercizi da conservare sulla copia (altrimenti "aggiungi" non misura niente)', nPrimaF2 >= 2, `${nPrimaF2} card`)
+
+  // Lo stato del giorno PRIMA della copia, da rimettere a fine giro. «Sostituisci» svuota il giorno e ci
+  // lascia solo i due esercizi della fonte: le due asserzioni che il WRAPPER fa dopo il giro (il disegno
+  // arrivato nel JSONB, e "il giorno non ha esercizi con un titolo") diventerebbero rosse perche' il test
+  // ha cancellato il proprio lavoro — un rosso nel merito giusto, ma che accusa l'app per colpa del test.
+  // Si ripristina, e il ripristino e' un'asserzione: "ho eseguito il POST" senza rilettura non e' una prova
+  const snapshotF2 = await leggiDalServer()
+  const eserciziPrimaF2 = snapshotF2 && Array.isArray(snapshotF2.esercizi) ? snapshotF2.esercizi : null
+  const nElementiPrimaF2 = eserciziPrimaF2
+    ? eserciziPrimaF2.reduce((s, e) => s + ((e.elementi || []).length), 0) : -1
+  ckVero('lo stato del giorno e\' catturato prima della copia (senza di esso il ripristino sotto non misura niente)',
+    !!eserciziPrimaF2 && eserciziPrimaF2.length === nPrimaF2 && nElementiPrimaF2 > 0,
+    `${eserciziPrimaF2 && eserciziPrimaF2.length} esercizi / ${nElementiPrimaF2} elementi a fronte di ${nPrimaF2} card`)
+
+  // Cosa ha la card PRIMA di toccare qualunque cosa, misurato QUI. Non si riusa `nTot`: quello e' il numero
+  // degli STRUMENTI della palette (PARTE C), e a questo punto del giro il giorno ha gli esercizi sintetici
+  // della PARTE F -- pretendere 22 elementi qui sarebbe un rosso fisso del test, non dell'app
+  ckVero('la card che c\'era prima si apre per misurare cosa ha', await apriCard(0), 'card 0 non trovata')
+  const attivaMisura = await cardAttiva()
+  ckVero('la card ATTIVA e\' proprio la 0 (un click che non attiva niente leggerebbe l\'iframe di un\'altra)',
+    !!attivaMisura && attivaMisura.id === idsPrima[0] && attivaMisura.n === 1,
+    `attiva: ${JSON.stringify(attivaMisura)} — attesa id ${idsPrima[0]}`)
+  // si legge la lavagna DI QUELLA card, non "quella attiva": se il click non avesse attivato niente,
+  // la lettura sull'attiva avrebbe restituito gli elementi di un altro esercizio (plausibile e falso)
+  await riascolta(idsPrima[0]); await sleep(900)
+  const nTenutiPrima = ((await leggiElementi(idsPrima[0])) || []).length
+  ckVero('la card 0 ha elementi da perdere (altrimenti "non ha perso niente" non misura niente)',
+    nTenutiPrima > 0, `${nTenutiPrima} elementi`)
+
+  ckVero('il pulsante "Copia da" esiste e si clicca', await clickBtnAzione('Copia da'), 'nessun .btn-action con testo "Copia da"')
+  // la data della fonte scritta come la dipinge la pagina: viene dal DOM, non riformattata qui (vedi sotto)
+  let dataFonteLeggibile = ''
+  const modale = await evalJS(`(function () {
+    const m = document.querySelector('.copia-modal'); if (!m) return null;
+    const righe = [...m.querySelectorAll('.copia-giorno')].map(function (l) {
+      const g = function (s) { const e = l.querySelector(s); return e ? e.innerText : '' };
+      // l'iso si prende dal value del radio, NON dal testo della riga: la data a schermo e'
+      // formatDate() = "1 febbraio 2027", e confrontarla con il titolo del giorno avrebbe detto
+      // "il giorno aperto non c'e'" anche a confronto mai partito (verde per assenza)
+      const r = l.querySelector('input[name="copia-giorno"]');
+      return { iso: r ? r.value : '', data: g('.copia-giorno-data'), conta: g('.copia-giorno-conta'),
+               titoli: g('.copia-giorno-titoli') };
+    });
+    const sel = m.querySelector('#copia-periodo-select');
+    const bot = [...m.querySelectorAll('.save-dialog-actions button')].map(function (b) {
+      return { t: b.innerText.trim(), spento: b.disabled } });
+    return { righe: righe, opzioni: sel ? [...sel.options].map(o => o.value) : [], bot: bot };
+  })()`)
+  ckVero('la modale della copia si apre', !!modale, 'nessuna .copia-modal a schermo')
+  if (!modale) {
+    // diagnostica, non asserzione: "il pulsante c'era e l'ho cliccato" non basta, perche' il click e' a
+    // COORDINATE e le coordinate possono essere coperte (la toolbar dei day-actions scorre, e il gemello
+    // di questo difetto e' gia' costato due rossi falsi con la palette della lavagna). Qui si legge cosa
+    // sta DAVANTI al pulsante nel punto in cui il test ha cliccato
+    const diag = await evalJS(`(function () { const b = [...document.querySelectorAll('.day-actions .btn-action')]
+        .find(function (y) { return /copia da/i.test(y.innerText) });
+      if (!b) return { pulsante: 'non trovato in questo momento' };
+      const r = b.getBoundingClientRect(); const cx = Math.round(r.x + r.width / 2), cy = Math.round(r.y + r.height / 2);
+      const s = document.elementFromPoint(cx, cy);
+      return { testo: b.innerText.trim(), rect: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)],
+        punto: [cx, cy], viewport: [innerWidth, innerHeight], scroll: [scrollX, scrollY],
+        davanti: s ? (s.tagName + '.' + String(s.className).slice(0, 70)) : null,
+        overlayAperto: !!document.querySelector('.catalogo-overlay'),
+        disabled: !!b.disabled } })()`)
+    console.log('       diagnostica click "Copia da": ' + JSON.stringify(diag))
+  }
+  if (modale) {
+    const rigaFonte = modale.righe.find(x => /Copia Alfa/.test(x.titoli))
+    ckVero('il giorno seminato e\' offerto a schermo con i suoi titoli', !!rigaFonte,
+      'righe: ' + JSON.stringify(modale.righe.map(x => x.iso)))
+    if (rigaFonte) {
+      ck('la riga dice esercizi ed elementi', rigaFonte.conta.replace(/\s+/g, ' ').trim(), '2 esercizi · 2 elementi')
+      // la data COME LA DICE LA PAGINA (formatDate, "3 febbraio 2027"): e' il testo che il confirm deve
+      // ripetere. Riformattarla qui con toLocaleDateString avrebbe duplicato la regola del .vue -- se la
+      // regola era sbagliata, il test l'avrebbe "confermata" invece di vederla
+      dataFonteLeggibile = rigaFonte.data
+    }
+    // premessa asserita: senza righe "non c'e' il giorno aperto" sarebbe verde per assenza
+    ckVero('l\'elenco ha delle righe (altrimenti "non c\'e\' il giorno aperto" non misura niente)',
+      modale.righe.length > 0, `${modale.righe.length} righe`)
+    ckVero('ogni riga porta la sua data ISO (il paragone sotto esiste davvero)',
+      modale.righe.every(x => /^\d{4}-\d{2}-\d{2}$/.test(x.iso)),
+      JSON.stringify(modale.righe.map(x => x.iso)))
+    // NON c'e' un'asserzione "il giorno aperto non e' nell'elenco", e il perche' va letto: la modale chiede
+    // `a = oggi + 1 mese` e il giorno di prova sta in un mese futuro (THOF_LAVAGNA_MESE, 2027-02), quindi
+    // quella riga NON puo' comparire nemmeno con il filtro `.filter(g => g.data !== selectedDay.data)`
+    // cancellato -- sarebbe un verde per assenza, e il giro negative che la chiedeva rossa sarebbe un falso
+    // verde (e' stato scritto, poi tolto). Cio' che esclude il giorno aperto lo misura
+    // `prova_copia_allenamenti.cjs` con la manomissione "il giorno aperto resta nell'elenco", che infatti
+    // diventa rossa: la guardia e' sul codice, e qui non c'e' vetro su cui misurarla
+    ck('i due pulsanti di conferma sono spenti finche\' non scegli',
+      modale.bot.filter(b => /Aggiungi|Sostituisci/.test(b.t) && !b.spento).length, 0)
+    ck('il selettore del periodo offre le tre finestre', modale.opzioni.join(','), '1,4,12')
+  }
+
+  async function scegliGiornoInModale(conTesto) {
+    const p = await evalJS(`(function () { const l = [...document.querySelectorAll('.copia-giorno')]
+        .find(function (l) { return l.innerText.indexOf(${JSON.stringify(conTesto)}) !== -1 });
+      if (!l) return null; l.scrollIntoView({block: 'center'});
+      const r = l.getBoundingClientRect();
+      return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)} })()`)
+    if (!p) return false
+    await clickReale(p.x, p.y); await sleep(400)
+    return true
+  }
+  async function premiInModale(testo) {
+    const p = await evalJS(`(function () { const b = [...document.querySelectorAll('.copia-modal .save-dialog-actions button')]
+        .find(function (b) { return new RegExp(${JSON.stringify(testo)}, 'i').test(b.innerText) });
+      if (!b || b.disabled) return null; const r = b.getBoundingClientRect();
+      return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)} })()`)
+    if (!p) return false
+    await clickReale(p.x, p.y); await sleep(2000)
+    return true
+  }
+  function statoCard() {
+    return evalJS(`(function () { return {
+      n: document.querySelectorAll('.esercizio-card').length,
+      ids: [...document.querySelectorAll('.esercizio-card')].map(c => c.getAttribute('data-ex-id')),
+      titoli: [...document.querySelectorAll('.esercizio-card .esercizio-titolo')].map(i => i.value)
+    } })()`)
+  }
+
+  ckVero('il giorno da cui copiare si seleziona', await scegliGiornoInModale('Copia Alfa'), 'riga non trovata o non cliccabile')
+  const botDopo = await evalJS(`[...document.querySelectorAll('.copia-modal .save-dialog-actions button')]
+    .map(b => ({t: b.innerText.trim(), spento: b.disabled}))`)
+  ck('dopo la scelta i due pulsanti si accendono',
+    (botDopo || []).filter(b => /Aggiungi|Sostituisci/.test(b.t) && !b.spento).length, 2)
+
+  ckVero('«Aggiungi» e\' premuto', await premiInModale('Aggiungi'), 'pulsante assente o ancora spento')
+  const dopoAgg = await statoCard()
+  ck('«Aggiungi» lascia il giorno e accoda i due esercizi', dopoAgg.n, nPrimaF2 + 2)
+  ck('nessuna card condivide l\'id (e\' la :key del v-for)', new Set(dopoAgg.ids).size, nPrimaF2 + 2)
+  ck('i due arrivati hanno id NUOVI col prefisso della copia',
+    dopoAgg.ids.slice(nPrimaF2).filter(i => /^copia_/.test(i)).length, 2)
+  ck('i due che c\'erano restano gli STESSI oggetti (le lavagne montate non si clonano)',
+    JSON.stringify(dopoAgg.ids.slice(0, nPrimaF2)), JSON.stringify(idsPrima))
+  ck('i titoli copiati sono in coda e nell\'ordine della fonte',
+    dopoAgg.titoli.slice(nPrimaF2).join(','), 'Copia Alfa,Copia Beta')
+
+  let srvAgg = null
+  for (let i = 0; i < 30; i++) {
+    srvAgg = await leggiDalServer()
+    if (srvAgg && srvAgg.esercizi && srvAgg.esercizi.length === nPrimaF2 + 2) break
+    await sleep(400)
+  }
+  ck('il server ha la lista lunga come lo schermo (la copia salva subito, non col debounce)',
+    srvAgg && srvAgg.esercizi ? srvAgg.esercizi.length : -1, nPrimaF2 + 2)
+  const alfaServer = srvAgg && srvAgg.esercizi ? srvAgg.esercizi.find(e => e.titolo === 'Copia Alfa') : null
+  ckVero('l\'esercizio copiato porta con se gli elementi',
+    alfaServer && alfaServer.elementi ? alfaServer.elementi.length : -1, 2)
+
+  async function apriCardPerTitolo(titolo) {
+    const p = await evalJS(`(function () { const cs = [...document.querySelectorAll('.esercizio-card')];
+      const c = cs.find(function (c) { const i = c.querySelector('.esercizio-titolo'); return i && i.value === ${JSON.stringify(titolo)} });
+      if (!c) return null; c.scrollIntoView({block: 'center'});
+      const r = c.getBoundingClientRect();
+      return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + 24)} })()`)
+    if (!p) return false
+    await clickReale(p.x, p.y); await sleep(1600)
+    return true
+  }
+  ckVero('la card copiata si apre', await apriCardPerTitolo('Copia Alfa'), 'card "Copia Alfa" non trovata')
+  const idAlfa = await evalJS(`(() => { const c = [...document.querySelectorAll('.esercizio-card')]
+      .find(x => { const i = x.querySelector('.esercizio-titolo'); return i && i.value === 'Copia Alfa' });
+      return c ? c.getAttribute('data-ex-id') : null })()`)
+  const attivaCopia = await cardAttiva()
+  ckVero('la card ATTIVA e\' quella copiata (altrimenti "dipinge 2 elementi" e\' letto su un\'altra lavagna)',
+    !!attivaCopia && attivaCopia.id === idAlfa && attivaCopia.n === 1,
+    `attiva: ${JSON.stringify(attivaCopia)} — attesa id ${idAlfa}`)
+  await riascolta(idAlfa); await sleep(900)
+  const dipintiCopia = await leggiElementi(idAlfa)
+  // LA prova regina: se gli id copiati fossero quelli della fonte, Vue riuserebbe una card e la sua
+  // lavagna resterebbe montata con canvasModifiedAt > canvasLoadedAt -> il guardiano (riga 640 della
+  // lavagna) RIFIUTA il loadElements. L'allenamento copiato uscirebbe VUOTO a schermo, senza una riga in
+  // console e senza nessun errore: nessun controllo sul sorgente lo vede, solo questo
+  ck('la lavagna della card COPIATA dipinge davvero i suoi 2 elementi (id nuovi, il guardiano non rifiuta il carico)',
+    (dipintiCopia || []).length, 2)
+  ck('e sono i tipi giusti, non due contenitori vuoti',
+    [...new Set((dipintiCopia || []).map(e => e.tipo))].sort().join(','), 'ball,cone')
+  const fuoriCopia = (dipintiCopia || []).filter(e => !Number.isFinite(e.x) || e.x < 0 || e.x > 100 || !Number.isFinite(e.y) || e.y < 0 || e.y > 100)
+  ck('gli elementi copiati arrivano in campo (coordinate, non oggetti svuotati)', fuoriCopia.length, 0)
+
+  // il verso opposto: in «Aggiungi» gli esercizi che c'erano già NON vanno toccati, e la loro lavagna ha
+  // lo stato dentro. Clonarli (sembrerebbe piu' "pulito") fa ripartire il watch a vuoto
+  ckVero('la card che c\'era prima si riapre', await apriCard(0), 'card 0 non trovata')
+  const attivaTenuta = await cardAttiva()
+  ckVero('la card ATTIVA e\' di nuovo quella che c\'era prima (stessa guardia della lettura sopra)',
+    !!attivaTenuta && attivaTenuta.id === idsPrima[0] && attivaTenuta.n === 1,
+    `attiva: ${JSON.stringify(attivaTenuta)} — attesa id ${idsPrima[0]}`)
+  await riascolta(idsPrima[0]); await sleep(900)
+  const dipintiTenuti = await leggiElementi(idsPrima[0])
+  ck('la lavagna dell\'esercizio che c\'era prima non ha perso niente', (dipintiTenuti || []).length, nTenutiPrima)
+
+  // ── «Sostituisci»: l'unico pulsante della pagina che cancella lavoro salvato ──
+  ckVero('si riapre la modale per il secondo giro', await clickBtnAzione('Copia da'), 'pulsante Copia da non trovato')
+  ckVero('il giorno si riseleziona', await scegliGiornoInModale('Copia Alfa'), 'riga non trovata')
+  const nDialoghiPrimaF2 = dialoghi.length
+  ckVero('«Sostituisci» e\' premuto', await premiInModale('Sostituisci'), 'pulsante assente o ancora spento')
+  const testoConferma = dialoghi.slice(nDialoghiPrimaF2).join(' | ')
+  // "sicuro?" non ferma nessuno: il confirm deve NOMINARE quanti e quali, perche' e' l'unica difesa prima
+  // di perdere una seduta intera
+  ckVero('il confirm NOMINA quanti esercizi vengono eliminati',
+    new RegExp('ELIMINATI ' + (nPrimaF2 + 2) + ' ').test(testoConferma), `testo: '${testoConferma}'`)
+  ckVero('e nomina i titoli di cio\' che sta per essere cancellato', /Copia Alfa|Copia Beta/.test(testoConferma),
+    `testo: '${testoConferma}'`)
+  ckVero('il confirm nomina il giorno da cui arriva la fonte, con la data che mostra la pagina',
+    !!dataFonteLeggibile && testoConferma.indexOf(dataFonteLeggibile) !== -1,
+    `testo: '${testoConferma}' — la pagina mostra la fonte come '${dataFonteLeggibile}'`)
+  await sleep(1800)
+  const dopoSost = await statoCard()
+  ck('«Sostituisci» lascia solo i due della fonte', dopoSost.n, 2)
+  ck('nessuno ha un id di quelli eliminati', dopoSost.ids.filter(i => idsPrima.includes(i)).length, 0)
+  ck('tutti e due gli id sono nuovi', dopoSost.ids.filter(i => /^copia_/.test(i)).length, 2)
+  ck('e nessuno condivide l\'id', new Set(dopoSost.ids).size, 2)
+  let srvSost = null
+  for (let i = 0; i < 30; i++) {
+    srvSost = await leggiDalServer()
+    if (srvSost && srvSost.esercizi && srvSost.esercizi.length === 2) break
+    await sleep(400)
+  }
+  ck('a terra restano solo i due esercizi della fonte (il DELETE e\' arrivato, non solo lo schermo)',
+    srvSost && srvSost.esercizi ? srvSost.esercizi.length : -1, 2)
+  ck('nessun esercizio di prima e\' sopravvissuto a terra',
+    srvSost && srvSost.esercizi ? srvSost.esercizi.filter(e => !/^Copia /.test(e.titolo || '')).length : -1, 0)
+
+  // la modale non deve restare aperta sul nulla dopo una conferma, e cambiare giorno la chiude
+  ck('dopo la conferma la modale e\' chiusa', await evalJS(`!!document.querySelector('.copia-modal')`), false)
+
+  // ── rimetti il giorno come stava ──
+  // «Sostituisci» ha cancellato il lavoro che il test stesso aveva disegnato (22 strumenti + gli esercizi
+  // sintetici), e il WRAPPER, subito dopo, misura due cose su quel giorno: che gli elementi siano arrivati
+  // nel JSONB e che nessun esercizio abbia un titolo. Lasciandoli a '2' e 'Copia Alfa/Beta' quelle due
+  // asserzioni diventano rosse per colpa del test — ed e' esattamente il rumore sotto cui un difetto vero
+  // si nasconde. Il ripristino passa dalla STESSA API della pagina (POST /allenamenti/), e vale come
+  // asserzione perche' "ho eseguito il POST" senza rilettura non e' una prova
+  if (eserciziPrimaF2) {
+    const rip = await evalJS(`(async () => {
+      const t = localStorage.getItem('token');
+      const r = await fetch('/api/allenamenti/', {method: 'POST',
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + t},
+        body: JSON.stringify({categoria_id: ${CAT}, data: ${JSON.stringify(dataUsata)},
+                              esercizi: ${JSON.stringify(eserciziPrimaF2)}})});
+      return {status: r.status, corpo: r.ok ? null : (await r.text()).slice(0, 140)};
+    })()`, { awaitPromise: true })
+    ck('il giorno e\' stato ripristinato con il POST (il giro non lascia il proprio lavoro cancellato)',
+      rip && rip.status, 200)
+    if (rip && rip.corpo) console.log('       il POST di ripristino ha risposto: ' + rip.corpo)
+    let srvRip = null
+    for (let i = 0; i < 30; i++) {
+      srvRip = await leggiDalServer()
+      if (srvRip && srvRip.esercizi && srvRip.esercizi.length === eserciziPrimaF2.length) break
+      await sleep(400)
+    }
+    ck('rilettura dal server: gli esercizi di prima sono di nuovo a terra',
+      srvRip && srvRip.esercizi ? srvRip.esercizi.length : -1, eserciziPrimaF2.length)
+    const elRip = srvRip && srvRip.esercizi
+      ? srvRip.esercizi.reduce((s, e) => s + ((e.elementi || []).length), 0) : -1
+    ck('e con loro sono tornati anche gli elementi disegnati (e\' il numero che va a misurare il wrapper)',
+      elRip, nElementiPrimaF2)
+    ck('nessun esercizio della fonte e\' rimasto sul giorno',
+      srvRip && srvRip.esercizi ? srvRip.esercizi.filter(e => /^Copia /.test(e.titolo || '')).length : -1, 0)
+  } else {
+    // lo snapshot mancava: il ripristino NON puo' avvenire, e le due asserzioni del wrapper saranno rosse
+    // per una ragione che qui e' scritta. Meglio un rosso nominato che un verde che non ha rimesso niente
+    ckVero('lo snapshot del giorno esisteva (senza di esso il ripristino non puo\' avvenire)', false,
+      'GET giorno-by-data non ha restituito una lista di esercizi')
+  }
 
   // ───────────────────────── PARTE G ─────────────────────────
   const puliti = erroriConsole.filter(e => !/favicon|DevTools|Vue devtools|WebSocket|Failed to load resource|Download the Vue/i.test(e))

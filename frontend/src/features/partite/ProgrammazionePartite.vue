@@ -777,7 +777,11 @@ async function loadCategorie() {
     try {
       const res = await getCategoriaResponsabili(cat.id)
       misterPerCategoria.value[cat.id] = res.data.filter(r => r.ruolo !== 'dirigente')
-    } catch {
+    } catch (e) {
+      // il menu dei mister uscirebbe VUOTO, e "non ce ne sono" e "la chiamata e' caduta" sono due
+      // risposte diverse: il mister leggerebbe "nessun responsabile" per la sua categoria e chiamerebbe
+      // la segreteria per un dato che invece c'e'. Il testo a schermo e' scelta del titolare; l'errore no
+      console.error('ProgrammazionePartite: lettura responsabili fallita per la categoria', cat.id, e)
       misterPerCategoria.value[cat.id] = []
     }
   })

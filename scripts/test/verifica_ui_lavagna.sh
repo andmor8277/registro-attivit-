@@ -62,6 +62,17 @@ echo "--- controllo statico del template ---"
   exit 1
 }
 
+# Il gemello dello stesso difetto, ma nello SCRIPT: `{ generaId }` con la funzione che si chiama
+# `generateId` compila, viene pubblicato nel chunk e nel browser e' un ReferenceError che il `.catch`
+# muto di loadEsercizi trasformava in "giorno senza esercizi" — console pulita e 175 asserzioni verdi.
+# Meta' secondo, nomina la riga, e lo vede prima che il browser ci metta sei minuti a scoprirlo
+echo "--- controllo statico degli identificatori (tutto frontend/src) ---"
+bash "$DIR/test_identificatori_frontend.sh" || {
+  echo "  identificatore usato che non esiste nello scope: la pagina sarebbe bianca (o vuota)"
+  echo "  0 passati, 1 falliti (controllo identificatori)"
+  exit 1
+}
+
 echo "--- preparo gli utenti di prova su DEV ---"
 PREP=$(bash "$DIR/prepara_demo_tornei.sh" 2>&1)
 echo "$PREP" | sed 's/^/  /'

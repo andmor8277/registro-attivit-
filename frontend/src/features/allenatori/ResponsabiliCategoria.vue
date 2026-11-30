@@ -372,6 +372,11 @@ async function load() {
       const utentiCatRes = await getCategoriaUtenti(cat.id)
       assegnazioneMap.value[cat.id] = utentiCatRes.data || []
     } catch (e) {
+      // "non ho letto niente" e "non c'e' nessuno" a schermo sono la stessa cosa, e la seconda fa
+      // cercare il colpevole nei dati invece che nella chiamata caduta. Il testo onesto e' una scelta
+      // del titolare; intanto l'errore non sparisce, perche' un catch muto e' esattamente cio' che ha
+      // reso invisibile il ReferenceError di `generaId` in Allenamenti.vue (30/11/2026)
+      console.error('ResponsabiliCategoria: lettura assegnazioni fallita per la categoria', cat.id, e)
       assegnazioneMap.value[cat.id] = []
     }
   }))

@@ -95,6 +95,17 @@
               </svg>
               Catalogo
             </button>
+            <!-- Copiare un allenamento intero di un altro giorno: gesto che prima si faceva a mano (apri il
+                 giorno vecchio, ricrea gli esercizi uno per uno) e che il mister chiede quando ripete la
+                 stessa seduta. -->
+            <button class="btn-action" @click="apriCopiaDa">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                <rect x="9" y="9" width="12" height="12"/>
+                <line x1="5" y1="15" x2="5" y2="5"/>
+                <line x1="5" y1="5" x2="15" y2="5"/>
+              </svg>
+              Copia da
+            </button>
             
             <button class="btn-action" @click="openSaveToCatalogoDialog">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
@@ -255,6 +266,54 @@
         </div>
       </div>
     </div>
+
+    <!-- ── Copia l'allenamento completo di un altro giorno ──
+         Elenco dei giorni che HANNO davvero qualcosa dentro (li dice l'API `giorni-con-esercizi`), non di
+         tutti i giorni del calendario: venti voci di cui diciannove vuote non sono una scelta. -->
+    <div v-if="showCopiaDa" class="catalogo-overlay" @click.self="closeCopiaDa">
+      <div class="catalogo-modal copia-modal">
+        <div class="catalogo-header">
+          <h3>Copia su «{{ formatDate(selectedDay?.data) }}»</h3>
+          <button class="catalogo-close" @click="closeCopiaDa">✕</button>
+        </div>
+        <div class="catalogo-body">
+          <p class="copia-spiegazione">
+            Scegli il giorno da cui prendere <b>tutti</b> gli esercizi, lavagne comprese.
+            <b>Aggiungi</b> li mette in coda a quelli che hai già oggi;
+            <b>Sostituisci</b> butta via l'allenamento di oggi.
+          </p>
+          <div v-if="copiaErrore" class="copia-errore">{{ copiaErrore }}</div>
+          <div class="copia-periodo">
+            <label for="copia-periodo-select">Periodo:</label>
+            <!-- Il default dell'API sono gli ultimi 4 mesi + il mese prossimo. Un select e non un campo data
+                 perche' le tre cose che un mister vuole sono "l'altro ieri", "quest'anno" e "anche l'anno
+                 scorso", e un date picker per dire quello e' piu' lavoro di quanto ne facesse ricreare gli
+                 esercizi a mano. -->
+            <select id="copia-periodo-select" v-model="copiaPeriodo" @change="caricaGiorniCopia">
+              <option value="1">Ultimo mese</option>
+              <option value="4">Ultimi 4 mesi</option>
+              <option value="12">Tutto l'anno</option>
+            </select>
+            <span class="copia-conta" v-if="!giorniCopiaCarica">{{ giorniCopia.length }} {{ giorniCopia.length === 1 ? 'giorno' : 'giorni' }} con allenamento</span>
+          </div>
+          <div v-if="giorniCopiaCarica" class="catalogo-loading">Carico i giorni con allenamento…</div>
+          <template v-else>
+            <label v-for="g in giorniCopia" :key="g.data" class="copia-giorno" :class="{ scelta: copiaScelta === g.data }">
+              <input type="radio" name="copia-giorno" :value="g.data" v-model="copiaScelta" />
+              <span class="copia-giorno-data">{{ formatDate(g.data) }}</span>
+              <span class="copia-giorno-conta">{{ g.n_esercizi }} {{ g.n_esercizi === 1 ? 'esercizio' : 'esercizi' }}<template v-if="g.n_elementi"> · {{ g.n_elementi }} elementi</template></span>
+              <span class="copia-giorno-titoli">{{ titoliDelGiorno(g) }}</span>
+            </label>
+            <div v-if="giorniCopia.length === 0" class="catalogo-empty">{{ copiaNessunGiorno }}</div>
+          </template>
+        </div>
+        <div class="save-dialog-actions">
+          <button class="btn-save-catalogo" :disabled="!copiaPronta" @click="confermaCopia('aggiungi')">Aggiungi</button>
+          <button class="btn-save-catalogo btn-copia-sostituisci" :disabled="!copiaPronta" @click="confermaCopia('sostituisci')">Sostituisci</button>
+          <button class="btn-cancel" @click="closeCopiaDa">Annulla</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -262,7 +321,8 @@
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRouter, useRoute, onBeforeRouteLeave } from 'vue-router'
 import { useStore } from '../../store.js'
-import { getAllCategorie, getAllenamentiGiornoByData, saveAllenamenti, getCatalogoEsercizi, getCatalogoEserciziNew, saveEsercizioToCatalogo, deleteEsercizioFromCatalogo, getFocusList, saveOrSharePdf } from '../../api/index.js'
+import { getAllCategorie, getAllenamentiGiornoByData, getGiorniConEsercizi, saveAllenamenti, getCatalogoEsercizi, getCatalogoEserciziNew, saveEsercizioToCatalogo, deleteEsercizioFromCatalogo, getFocusList, saveOrSharePdf } from '../../api/index.js'
+import { normalizzaEsercizi, applicaCopia, puoiCopiareDa } from './copiaEsercizi.js'
 import { jsPDF } from 'jspdf'
 import html2canvas from 'html2canvas'
 import TacticalBoard from '../../components/TacticalBoard.vue'
@@ -411,6 +471,8 @@ function selectExercise(ex) { selectedExercise.value = ex }
 function selectDay(day) {
   if (!day.isSelectable) return
   selectedDay.value = day
+  // se la modale della copia era rimasta aperta su un altro giorno, la scelta precedente non c'entra piu'
+  closeCopiaDa()
   loadEsercizi(day.data)
 }
 
@@ -419,6 +481,7 @@ function clearSelectedDay() {
   esercizi.value = []
   hasChanges.value = false
   saveError.value = ''
+  closeCopiaDa()
 }
 
 function getCurrentExercise() {
@@ -430,40 +493,21 @@ function loadEsercizi(data) {
   
   getAllenamentiGiornoByData(categoriaId, data).then(res => {
     const dayData = res.data
-    let loadedEsercizi = []
-    
-    if (dayData.esercizi && dayData.esercizi.length > 0) {
-      loadedEsercizi = dayData.esercizi.map((e, idx) => ({
-        ...e,
-        id: e.id || generateId('loaded_'),
-        fromCatalogo: false,
-        elementi: (e.elementi || []).map(el => ({
-          tipo: el.tipo ?? el.type ?? 'unknown',
-          x: el.x ?? null,
-          y: el.y ?? null,
-          colore: el.colore ?? el.color ?? '#3b82f6',
-          numero: el.numero ?? el.num ?? null,
-          size: el.size ?? 28,
-          w: el.w ?? null,
-          h: el.h ?? null,
-          scaleX: el.scaleX ?? null,
-          scaleY: el.scaleY ?? null,
-          rotazione: el.rotazione ?? 0,
-          length: el.length ?? null,
-          wavy: el.wavy ?? false,
-          x1: el.x1 ?? undefined,
-          y1: el.y1 ?? undefined,
-          x2: el.x2 ?? undefined,
-          y2: el.y2 ?? undefined,
-          points: el.points ?? null,
-          text: el.text ?? null,
-        }))
-      }))
-    }
+    // la mappa degli elementi NON e' piu' qui: sta in copiaEsercizi.js, dove la usano anche il catalogo
+    // e la copia da un altro giorno. Tre copie della stessa mappa campo-per-campo e' il modo in cui un
+    // campo nuovo (e' gia' successo con `wavy` e `length`) arriva nel JSONB ma non a schermo
+    const loadedEsercizi = normalizzaEsercizi(dayData.esercizi, { generaId: generateId })
     
     esercizi.value = loadedEsercizi
     selectedExercise.value = loadedEsercizi.length > 0 ? loadedEsercizi[0] : null
-  }).catch(() => {
+  }).catch((e) => {
+    // NON si inghiotte in silenzio: un `catch` muto trasforma qualunque eccezione — anche un
+    // ReferenceError per un nome scritto male, come e' successo davvero qui con `generaId` al posto di
+    // `generateId` — in "giorno senza esercizi". La pagina sembra vuota perche' il mister non ha ancora
+    // allenamenti, la console resta pulita e `npm run build` non dice niente: il lavoro di una settimana
+    // sparisce dallo schermo e l'unica che lo vede e' la console. Il guard-rail sul browser ha
+    // un'asserzione sugli errori in console, quindi ora quell'errore lo vede davvero
+    console.error('loadEsercizi: impossibile caricare gli esercizi del giorno', data, e)
     esercizi.value = []
     selectedExercise.value = null
   })
@@ -554,38 +598,10 @@ function selezionaDaCatalogo(ex) {
     return
   }
   
-  esercizi.value.push({
-    id: generateId(),
-    ordine: esercizi.value.length + 1,
-    titolo: ex.titolo,
-    descrizione: ex.descrizione || '',
-    focus: ex.focus || '',
-    campo_con_righe: ex.campo_con_righe,
-    elementi: (ex.elementi || []).map(el => ({
-      id: generateId('el_'),
-      tipo: el.tipo ?? el.type ?? '',
-      x: el.x ?? null,
-      y: el.y ?? null,
-      colore: el.colore ?? el.color ?? '#3b82f6',
-      numero: el.numero ?? el.num ?? null,
-      size: el.size ?? 28,
-      w: el.w ?? null,
-      h: el.h ?? null,
-      scaleX: el.scaleX ?? null,
-      scaleY: el.scaleY ?? null,
-      rotazione: el.rotazione ?? 0,
-      length: el.length ?? null,
-      wavy: el.wavy ?? false,
-      x1: el.x1 ?? undefined,
-      y1: el.y1 ?? undefined,
-      x2: el.x2 ?? undefined,
-      y2: el.y2 ?? undefined,
-      points: el.points ?? null,
-      text: el.text ?? null,
-    })),
-    fromCatalogo: true,
-    catalogoTitolo: ex.titolo
-  })
+  // stesso normalizzatore della copia e del caricamento del giorno: vedere qui la terza copia della mappa
+  // degli elementi era il punto in cui un campo nuovo restava indietro
+  const [copiato] = normalizzaEsercizi([ex], { generaId: generateId, nuovoId: true })
+  esercizi.value.push({ ...copiato, fromCatalogo: true, catalogoTitolo: ex.titolo })
   selectedExercise.value = esercizi.value[esercizi.value.length - 1]
   markDirty()
   debouncedSave()
@@ -609,6 +625,130 @@ function deleteEsercizio(ex) {
 }
 
 
+
+// ── Copia l'allenamento completo di un altro giorno ──
+// Perche' la lista dei giorni viene da un'API e non dal calendario gia' caricato: la pagina sa quali giorni
+// sono *selezionabili* (`categorie.giorni`), non quali hanno degli esercizi dentro. Un elenco di tutto il
+// mese da provare uno per uno sarebbe lavoro del mister al posto della funzione.
+const showCopiaDa = ref(false)
+const giorniCopia = ref([])
+const giorniCopiaCarica = ref(false)
+const copiaScelta = ref('')
+const copiaErrore = ref('')
+// mesi all'indietro da cui cercare: e' una scelta di chi copia, non un default da indovinare
+const copiaPeriodo = ref('4')
+
+function oggiMenoMesi(m) {
+  // data locale formattata a mano: `toISOString()` guarda l'UTC, e a cavallo di mezzanotte il "da" sarebbe
+  // di un giorno prima, cioe' un allenamento in piu' o in meno nell'elenco senza motivo visibile
+  const d = new Date()
+  d.setMonth(d.getMonth() - m)
+  const p = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+function titoliDelGiorno(g) {
+  const titoli = g.titoli || []
+  const coda = g.titoli_mancanti ? ` · ${g.titoli_mancanti} senza titolo` : ''
+  return titoli.length ? `${titoli.join(' · ')}${coda}` : (coda ? `tutti senza titolo` : '—')
+}
+
+const copiaPronta = computed(() => {
+  const g = giorniCopia.value.find(x => x.data === copiaScelta.value)
+  return puoiCopiareDa({
+    dataFonte: g?.data,
+    dataTarget: selectedDay.value?.data,
+    nEserciziFonte: g?.n_esercizi,
+  }).ok
+})
+
+const copiaNessunGiorno = computed(() => {
+  const etichette = { 1: 'ultimo mese', 4: 'ultimi 4 mesi', 12: 'tutto l\'anno' }
+  return `Nessun giorno con un allenamento da cui copiare nell'${etichette[copiaPeriodo.value] || 'intervallo scelto'}.`
+})
+
+async function apriCopiaDa() {
+  if (!selectedDay.value) return
+  copiaScelta.value = ''
+  copiaErrore.value = ''
+  giorniCopia.value = []
+  showCopiaDa.value = true
+  await caricaGiorniCopia()
+}
+
+async function caricaGiorniCopia() {
+  if (!selectedDay.value) return
+  giorniCopiaCarica.value = true
+  try {
+    const params = { da: oggiMenoMesi(parseInt(copiaPeriodo.value, 10) || 4), a: oggiMenoMesi(-1) }
+    const res = await getGiorniConEsercizi(categoriaId, params)
+    // il giorno aperto va tolto dall'elenco: copiarlo su se stesso raddoppierebbe gli esercizi, che non e'
+    // quello che intende nessuno, e `puoiCopiareDa` lo rifiuterebbe comunque lasciando una voce grigia
+    giorniCopia.value = (res.data?.giorni || []).filter(g => g.data !== selectedDay.value.data)
+  } catch (e) {
+    giorniCopia.value = []
+    copiaErrore.value = e?.response?.data?.detail || 'Non riesco a leggere i giorni con allenamento'
+  } finally {
+    giorniCopiaCarica.value = false
+  }
+}
+
+function closeCopiaDa() {
+  showCopiaDa.value = false
+  copiaScelta.value = ''
+  copiaErrore.value = ''
+}
+
+async function confermaCopia(modalita) {
+  if (!selectedDay.value) return
+  const scelto = giorniCopia.value.find(g => g.data === copiaScelta.value)
+  const via = puoiCopiareDa({
+    dataFonte: scelto?.data,
+    dataTarget: selectedDay.value.data,
+    nEserciziFonte: scelto?.n_esercizi,
+  })
+  if (!via.ok) {
+    copiaErrore.value = via.perche
+    return
+  }
+  const daData = formatDate(scelto.data)
+  const aData = formatDate(selectedDay.value.data)
+  if (modalita === 'sostituisci' && esercizi.value.length) {
+    // il confirm deve NOMINARE cosa si perde: "sicuro?" non ferma nessuno, "stai per buttare 4 esercizi" sì
+    const nomi = esercizi.value.map(e => e.titolo?.trim() || 'senza titolo').slice(0, 5).join(', ')
+    const altri = esercizi.value.length > 5 ? ` e altri ${esercizi.value.length - 5}` : ''
+    if (!confirm(`Sostituire l'allenamento del ${aData}?\n\nVengono ELIMINATI ${esercizi.value.length} `
+      + `esercizi: ${nomi}${altri}.\nAl loro posto arrivano i ${scelto.n_esercizi} esercizi del ${daData}.`)) {
+      return
+    }
+  }
+  // la fonte si RILEGGE dal server: i conteggi della modale sono una fotografia presa all'apertura, e se
+  // nel frattempo un altro allenatore ha svuotato quel giorno, "copiati 0 esercizi" dopo un "sostituisci"
+  // vorrebbe dire aver cancellato l'allenamento per niente
+  let res
+  try {
+    res = await getAllenamentiGiornoByData(categoriaId, scelto.data)
+  } catch (e) {
+    copiaErrore.value = e?.response?.data?.detail || `Non riesco a leggere l'allenamento del ${daData}`
+    return
+  }
+  const fonte = normalizzaEsercizi(res.data?.esercizi || [], { generaId: generateId, nuovoId: true, prefixe: 'copia_' })
+  if (!fonte.length) {
+    copiaErrore.value = `Il ${daData} non ha più esercizi: niente da copiare.`
+    return
+  }
+  const esito = applicaCopia(esercizi.value, fonte, modalita, { generaId: generateId })
+  esercizi.value = esito.esercizi
+  selectedExercise.value = esito.esercizi[esito.esercizi.length - esito.copiati] || esito.esercizi[0] || null
+  // le lavagne vecchie NON si resettano: in "aggiungi" le card rimaste hanno gia' la loro, e svuotare
+  // l'array lascierebbe le card conservate senza riferimento per l'export PDF. Le nuove si registrano da
+  // se con il `:ref` del template, e `esportaPDF` legge solo gli indici degli esercizi esistenti
+  showCopiaDa.value = false
+  copiaErrore.value = ''
+  markDirty()
+  // subito, non `debouncedSave()`: la copia e' un'azione singola e il mister passa al telefono dopo
+  saveDataToServer()
+}
 
 // ── Rendering campo + elementi condiviso (export PDF e anteprime catalogo) ──
 const MANNEQUIN_SVG_PATH = 'M120 1280 L60 700 L40 400 A100 100 0 0 1 130 300 A80 80 0 0 0 190 180 L170 140 A86 86 0 1 1 330 140 L310 180 A80 80 0 0 0 370 300 A100 100 0 0 1 460 400 L440 700 L380 1280 Z'
@@ -1258,7 +1398,16 @@ async function exportPdf() {
           if (freshEl && esercizi.value[i]) {
             esercizi.value[i].elementi = freshEl
           }
-        } catch (e) {}
+        } catch (e) {
+          // Qui il muto era `catch (e) {}`, e il costo non e' un errore in meno: e' un PDF STAMPA TO con
+          // il disegno vecchio. Questo e' il punto in cui l'export chiede alla lavagna viva gli elementi
+          // aggiornati prima di disegnarli; se la domanda fallisce e non lo dice, il foglio esce con la
+          // copia in memoria di prima — plausibile, e falso, e parte in chat verso i genitori.
+          // Non si interrompe l'export (il titolare ha chiesto che il contenuto non si tocchi mai), ma
+          // il nome dell'esercizio e l'indice vanno in console: e' l'unica traccia che resta
+          console.error('export PDF: la lavagna non ha risposto, questo esercizio esce con gli elementi in memoria',
+            esercizi.value[i]?.titolo, i, e)
+        }
       }
     }
   }
@@ -2061,6 +2210,29 @@ onUnmounted(() => {
 .catalogo-delete-btn { background: none; border: none; cursor: pointer; padding: 4px 8px; font-size: 0.9rem; opacity: 0.6; transition: opacity 0.2s; }
 .catalogo-delete-btn:hover { opacity: 1; }
 .catalogo-empty { text-align: center; padding: 2rem; color: var(--color-text-muted); }
+/* ── modale "Copia da un altro giorno" ──
+   Ricicla guscio e bottoni della modale catalogo (`.catalogo-overlay`/`.catalogo-modal`/`.btn-save-catalogo`)
+   e aggiunge solo la riga-giorno: due modali con due CSS diversi e' il modo in cui una delle due smette di
+   assomigliare all'app. */
+.copia-modal { max-width: 620px; }
+.copia-modal .catalogo-header h3 { margin: 0; color: var(--color-text); font-size: 1.15rem; }
+.catalogo-body { flex: 1; overflow-y: auto; padding: 1rem 1.5rem; display: flex; flex-direction: column; gap: 0.6rem; }
+.copia-spiegazione { margin: 0; color: var(--color-text-muted); font-size: 0.85rem; line-height: 1.45; }
+.copia-errore { background: rgba(220, 38, 38, 0.1); border: 1px solid #dc2626; color: #b91c1c; border-radius: 8px; padding: 0.55rem 0.75rem; font-size: 0.85rem; }
+.catalogo-loading { text-align: center; padding: 2rem; color: var(--color-text-muted); }
+.copia-periodo { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: var(--color-text-muted); }
+.copia-periodo select { padding: 0.35rem 0.5rem; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 8px; color: var(--color-text); font-size: 0.85rem; }
+.copia-conta { margin-left: auto; }
+.copia-giorno { display: grid; grid-template-columns: auto 1fr; grid-template-areas: "radio data" "radio conta" "radio titoli"; gap: 0.1rem 0.6rem; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 8px; padding: 0.65rem 0.8rem; cursor: pointer; transition: all 0.2s; }
+.copia-giorno:hover { border-color: var(--color-primary); }
+.copia-giorno.scelta { border-color: var(--color-primary); background: rgba(16, 185, 129, 0.08); }
+.copia-giorno input { grid-area: radio; align-self: center; }
+.copia-giorno-data { grid-area: data; font-weight: 600; color: var(--color-text); }
+.copia-giorno-conta { grid-area: conta; color: var(--color-text-muted); font-size: 0.78rem; }
+.copia-giorno-titoli { grid-area: titoli; color: var(--color-text-muted); font-size: 0.75rem; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* "Sostituisci" e' rosso di proposito: e' l'unico pulsante della pagina che cancella lavoro gia' salvato */
+.btn-copia-sostituisci { background: #b91c1c; }
+.btn-copia-sostituisci:hover { background: #991b1b; }
 .catalogo-item.already-added { opacity: 0.6; cursor: not-allowed; }
 .catalogo-item.already-added:hover { border-color: var(--color-border); background: var(--color-bg); }
 .catalogo-visibilita-badge { padding: 0.2rem 0.55rem; border-radius: 12px; font-size: 0.7rem; font-weight: 500; background: rgba(234, 179, 8, 0.15); color: #a16207; white-space: nowrap; }

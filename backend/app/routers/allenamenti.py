@@ -5,7 +5,7 @@ from .. import models
 from ..database import get_db
 from pydantic import BaseModel
 from typing import Optional, List, Any
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from .auth import get_current_user
 from ..core.deps import get_societa_filter, resolve_tenant_societa_id
 
@@ -167,6 +167,79 @@ def save_allenamento(data: AllenamentoJson, db: Session = Depends(get_db), curre
         raise
     
     return {"success": True}
+
+@router.get("/giorni-con-esercizi/{categoria_id}")
+def get_giorni_con_esercizi(
+    categoria_id: int,
+    da: Optional[str] = Query(None),
+    a: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: models.Utente = Depends(get_current_user),
+):
+    """Le date che HANNO un allenamento, con quanti esercizi e i titoli.
+
+    Perche' esiste: la pagina sa quali giorni sono *selezionabili* (`categorie.giorni`), non quali hanno
+    qualcosa dentro. Senza questa domanda il "copia da un altro giorno" dovrebbe elencare tutti i giorni
+    del mese e lasciarli provare uno per uno, e un elenco di venti voci di cui diciannove vuote non e'
+    una scelta, e' un lavoro per il mister.
+
+    Il filtro per categoria c'e' gia' nella query, ma il controllo di societa' va fatto PRIMA: senza,
+    indovinando un `categoria_id` di un'altra societa' si leggono i titoli degli esercizi altrui (sono
+    dati della concorrenza, non un numero). Stesso ordine di verdetti di `giorno-by-data`: 404 se la
+    categoria non c'e', 403 se non e' della tua societa'.
+
+    Le righe si contano in Python e non con `json_array_length`: sono poche (una per giorno di
+    allenamento di una categoria in un intervallo) e la query resta la stessa su Postgres e su qualsiasi
+    altro backend, senza una funzione JSONB che altrove non esiste.
+    """
+    cat = db.query(models.Categoria).filter(models.Categoria.id == categoria_id).first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Categoria non trovata")
+    if not current_user.is_super_admin and cat.societa_id != current_user.societa_id:
+        raise HTTPException(status_code=403, detail="Non autorizzato")
+
+    def leggi_data(valore, nome, di_default):
+        if valore in (None, ""):
+            return di_default
+        try:
+            return datetime.strptime(valore, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Parametro {nome} non valido: atteso AAAA-MM-GG, ricevuto {valore!r}")
+
+    oggi = date.today()
+    data_da = leggi_data(da, "da", oggi - timedelta(days=120))
+    data_a = leggi_data(a, "a", oggi + timedelta(days=60))
+    if data_da > data_a:
+        raise HTTPException(status_code=400, detail="La data 'da' viene dopo la 'a'")
+
+    righe = db.query(models.Allenamento).filter(
+        models.Allenamento.categoria_id == categoria_id,
+        models.Allenamento.data >= data_da,
+        models.Allenamento.data <= data_a,
+    ).order_by(models.Allenamento.data.desc()).all()
+
+    giorni = []
+    for r in righe:
+        esercizi = r.esercizi or []
+        # una riga con la lista vuota NON e' un allenamento da cui copiare: offrirla significherebbe
+        # far premere un pulsante che poi dice "copiati 0 esercizi". E `esercizi` e' JSONB senza vincoli:
+        # se qualcuno ci ha scritto un oggetto, `if not esercizi` lo lascia passare e `len()` conta le
+        # CHIAVI, cosi' la modale offre un giorno con "1 esercizio" che poi non copia niente
+        if not isinstance(esercizi, list) or not esercizi:
+            continue
+        titoli = [ (e.get("titolo") or "").strip() for e in esercizi if isinstance(e, dict) ]
+        giorni.append({
+            "data": r.data.isoformat(),
+            "n_esercizi": len(esercizi),
+            "n_elementi": sum(len(e.get("elementi") or []) for e in esercizi if isinstance(e, dict)),
+            "titoli": [t for t in titoli if t][:3],
+            "titoli_mancanti": sum(1 for t in titoli if not t),
+        })
+
+    return {"giorni": giorni, "totale": len(giorni), "da": data_da.isoformat(), "a": data_a.isoformat()}
+
 
 @router.get("/focus-list")
 def get_focus_list(db: Session = Depends(get_db)):
