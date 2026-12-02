@@ -3,11 +3,13 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 from pydantic import BaseModel
 from typing import Optional, List
+from datetime import date
 from app.models import Utente, UtenteCategoria, ListaTorneo, ListaTorneoGiocatore, Persona
 from app.database import get_db
 from app.routers.auth import get_current_user
 from app.core.encryption import safe_decrypt
 from app.core.deps import get_societa_filter, resolve_tenant_societa_id
+from app.core.tesseramento import e_usciato
 
 router = APIRouter(prefix="/liste-torneo", tags=["liste-torneo"])
 
@@ -165,6 +167,20 @@ def add_giocatore_lista(lista_id: int, persona_id: int, db: Session = Depends(ge
         raise HTTPException(status_code=404, detail="Persona non trovata")
     if societa_id and persona.societa_id != societa_id:
         raise HTTPException(status_code=403, detail="Non autorizzato su questa persona")
+    # Il pool che la pagina propone viene da `GET /persone/`, gia' filtrato, quindi dall'app un
+    # ragazzo uscito non si puo' nemmeno scegliere. Questo e' il secondo livello, la stessa
+    # convenzione del doppio filtro di tenant qui sopra: una scheda aperta in un'altra
+    # finestra, un POST arrivato da una tab vecchia, o un client che chiama l'API a mano
+    # rimetterebbero dentro un ragazzo che non c'e' piu'. E questo e' l'unico punto che scrive
+    # nel foglio che viene CONSEGNATO all'organizzatore: un nome di troppo li' non e' un errore
+    # a schermo, e' un documento plausibile e falso che esce dall'app.
+    if e_usciato(persona.data_uscita):
+        raise HTTPException(
+            status_code=400,
+            detail=(f"{persona.cognome} {persona.nome} risulta uscito dalla societa' il "
+                    f"{persona.data_uscita}: non puo' essere aggiunto al foglio giocatori. "
+                    f"Se e' di nuovo tesserato, togli la data uscita dalla sua scheda.")
+        )
     existing = db.query(ListaTorneoGiocatore).filter(
         ListaTorneoGiocatore.lista_id == lista_id,
         ListaTorneoGiocatore.persona_id == persona_id

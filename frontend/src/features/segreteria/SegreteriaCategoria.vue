@@ -86,6 +86,13 @@
           <input v-model="search" placeholder="Cerca giocatore..." class="search-input" />
         </div>
         <div class="toolbar-actions">
+          <!-- Il roster di default sono i tesserati: chi convoca, chi fa il foglio di un torneo e
+               chi stampa le matricole non deve vedere un ragazzo andato via. Questo interruttore
+               serve a CONSULTARE lo storico, non a convocarlo. -->
+          <label class="toggle-usciti" title="Mostra anche i ragazzi con la data uscita (trasferiti, rinunciatari). Restano fuori da convocazioni, fogli torneo e matricole.">
+            <input type="checkbox" v-model="mostraUsciti" />
+            <span>Non più tesserati</span>
+          </label>
           <button class="btn-tool" @click="apriPreiscrizione" title="Preiscrizione">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
@@ -107,9 +114,13 @@
 
       <div class="mini-summary">
         <div class="mini-stat">
-          <span class="mini-val">{{ filteredPlayers.length }}</span>
+          <span class="mini-val">{{ iscrittiInVista }}</span>
           <span class="mini-label">iscritti</span>
         </div>
+        <!-- Gli incassi restano calcolati sui SOLI tesserati, cosi' "incasso" e "da recuperare"
+             dicono la stessa cosa con l'interruttore su e con l'interruttore giu': un numero che
+             si muove perche' hai acceso un controllo accanto e' il modo in cui smette di essere
+             creduto. Il denaro dei non tesserati non sparisce: esce nella sua stat qui sotto. -->
         <div class="mini-stat">
           <span class="mini-val">{{ catIncasso }} €</span>
           <span class="mini-label">incasso</span>
@@ -121,6 +132,10 @@
         <div class="mini-stat">
           <span class="mini-val" :class="{ 'debt': nonInRegola > 0 }">{{ nonInRegola }}</span>
           <span class="mini-label">non in regola</span>
+        </div>
+        <div v-if="uscitiInVista" class="mini-stat mini-stat-usciti">
+          <span class="mini-val">{{ uscitiInVista }}</span>
+          <span class="mini-label">non più tesserati<template v-if="uscitiDaRecuperare > 0"> · {{ uscitiDaRecuperare }} € da recuperare</template></span>
         </div>
       </div>
 
@@ -151,7 +166,7 @@
           <tbody>
             <tr v-for="(p, idx) in filteredPlayers" :key="p.id" :class="['player-row', { 'non-in-regola': p.pagamenti_in_regola === false }]" @click="apriScheda(p)">
               <td>{{ idx + 1 }}</td>
-              <td class="col-cognome">{{ p.cognome }}</td>
+              <td class="col-cognome">{{ p.cognome }}<span v-if="p.data_uscita" class="badge-uscita" :title="motivoUscita(p)">uscito</span></td>
               <td>{{ p.nome }}</td>
               <td class="col-money">
                 <input type="number" step="0.01" class="money-input" :value="p.totale_da_pagare ?? ''" @click.stop @input="updateRate(p, 'totale_da_pagare', $event.target.value)" placeholder="€" />
@@ -259,6 +274,12 @@ watch(() => route.params.id, async () => {
   await loadDati()
 })
 
+// Il roster di default esclude chi ha la data uscita (regola nel backend,
+// `backend/app/core/tesseramento.py`). L'interruttore NON e' un filtro cosmetico: senza di esso
+// non c'e' nessun modo dall'interfaccia di riaprire la scheda di una ragazza trasferita, e
+// "non perdere il suo storico" sarebbe rimasto "il storico c'e' nel DB e nessuno lo vede".
+const mostraUsciti = ref(false)
+
 async function loadDati() {
   try {
     const response = await getCategorie()
@@ -266,10 +287,17 @@ async function loadDati() {
     const target = cats.find(c => c.id === catId.value)
     categoria.value = target
 
-    const pRes = await getPersone(catId.value)
+    const pRes = await getPersone(catId.value, null, { includiUsciti: mostraUsciti.value })
     giocatori.value = Array.isArray(pRes) ? pRes : (pRes?.data || [])
   } catch(e) { console.error('Error loading:', e) }
 }
+
+// La lista la decide il server, non un `filter` qui in mezzo: se la pagina si filtrasse da sola
+// il roster, questa schermata si comporterebbe in un modo e le altre diciannove in un altro, e
+// la differenza la vedrebbe solo chi ha il coraggio di confrontarle.
+watch(mostraUsciti, async () => {
+  await loadDati()
+})
 
 const filteredPlayers = computed(() => {
   let list = giocatori.value
@@ -290,9 +318,25 @@ function calcRimane(p) {
   return (p.totale_da_pagare || 0) - calcPagato(p)
 }
 
-const catIncasso = computed(() => giocatori.value.reduce((s, p) => s + calcPagato(p), 0))
-const catRimane = computed(() => giocatori.value.reduce((s, p) => s + calcRimane(p), 0))
-const nonInRegola = computed(() => giocatori.value.filter(p => p.pagamenti_in_regola === false).length)
+// I tesserati sono il denominatore delle cifre in alto: con l'interruttore su, "incasso" e
+// "da recuperare" non devono cambiare perche' hai acceso un controllo accanto.
+const tesserati = computed(() => giocatori.value.filter(p => !p.data_uscita))
+const usciti = computed(() => giocatori.value.filter(p => !!p.data_uscita))
+const iscrittiInVista = computed(() => filteredPlayers.value.filter(p => !p.data_uscita).length)
+const uscitiInVista = computed(() => usciti.value.length)
+const uscitiDaRecuperare = computed(() => Math.round(usciti.value.reduce((s, p) => s + calcRimane(p), 0) * 100) / 100)
+
+const catIncasso = computed(() => tesserati.value.reduce((s, p) => s + calcPagato(p), 0))
+const catRimane = computed(() => tesserati.value.reduce((s, p) => s + calcRimane(p), 0))
+const nonInRegola = computed(() => tesserati.value.filter(p => p.pagamenti_in_regola === false).length)
+
+// Il `title` sta nel script: in un'espressione del template le stringhe si scrivono fra
+// virgolette semplici e un apostrofo italiano ("piu'") le chiuderebbe a meta'.
+function motivoUscita(p) {
+  const d = p && p.data_uscita ? String(p.data_uscita).slice(0, 10) : ''
+  return "Uscito " + (d ? "il " + d : "") + ": non compare piu' in convocazioni, fogli torneo e " +
+    "matricole. Presenze, infortuni e valutazioni restano nel suo storico."
+}
 const puoModificarePagamenti = computed(() => utenteAttivo.value?.is_admin || ['mister', 'segreteria'].includes(utenteAttivo.value?.ruolo))
 
 function formatData(d) {
@@ -558,6 +602,40 @@ function copiaLinkPreiscrizione() {
   font-size: 0.7rem;
   color: var(--color-text-secondary);
   text-transform: uppercase;
+}
+
+/* Colori da global.css: l'app ha un solo tema (chiaro) e un letterale pensato per uno scuro non
+   da' nessun errore, rende solo la scritta illeggibile a schermo. */
+.mini-stat-usciti .mini-val { color: var(--color-warning); }
+.mini-stat-usciti .mini-label { color: var(--color-warning); }
+
+.toggle-usciti {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  color: var(--color-text-secondary);
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.toggle-usciti input { cursor: pointer; }
+
+.badge-uscita {
+  margin-left: 0.4rem;
+  background: var(--color-warning-soft);
+  border: 1px solid var(--color-accent);
+  color: var(--color-warning);
+  font-size: 0.62rem;
+  font-weight: 700;
+  padding: 0.1rem 0.35rem;
+  border-radius: 5px;
+  text-transform: uppercase;
+  cursor: help;
 }
 
 .table-wrap {

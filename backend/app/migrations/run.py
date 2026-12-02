@@ -1852,6 +1852,39 @@ def run_migrations():
                 print(f"Migration warning (tornei.categoria_id nullable): {e}")
                 conn.rollback()
 
+            # `persone.data_uscita`: il giorno dal quale un ragazzo non fa piu' parte della societa'
+            # (trasferimento ad altra societa', rinuncia, fine attivita').
+            #
+            # Perche' una colonna e non un booleano, e perche' non si cancella la riga: la domanda
+            # del titolare del 2026-12-02 era «come posso toglierla dalle liste SENZA pero' perdere
+            # il suo storico?». L'unica azione che l'interfaccia offriva era `DELETE /persone/{id}`,
+            # che prima di cancellare la persona si porta via `registro`, `valutazioni`,
+            # `infortuni`, `schede_allenamento`, `liste_torneo_giocatori`, `convocazione_giocatori`
+            # e `openday`. Lo storico e' agganciato a `persona_id`, quindi la riga di anagrafica
+            # deve restare: e' la data che la toglie dalle liste.
+            #
+            # `create_all` non aggiunge colonne a una tabella che esiste gia' (nota `create_all`
+            # piu' su, e `persone.codice_fiscale` varchar(255) contro il modello String(16)),
+            # quindi su DEV e PROD questa colonna nasce SOLO qui.
+            #
+            # Nessun indice: `persone` su PROD e' 127 righe e il filtro lavora gia' dentro una
+            # query che filtra per `categoria_id` o `societa_id`. Un indice su una colonna cosi'
+            # poco selettiva, su una tabella cosi' piccola, sarebbe solo una riga in piu' da
+            # spiegare.
+            try:
+                esiste = conn.execute(text(
+                    "SELECT 1 FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = 'persone' "
+                    "  AND column_name = 'data_uscita'"
+                )).first()
+                if not esiste:
+                    conn.execute(text("ALTER TABLE persone ADD COLUMN data_uscita DATE"))
+                    conn.commit()
+                    print("Migration: persone.data_uscita aggiunta (il giorno dell'uscita, non un flag da cancellare)")
+            except Exception as e:
+                print(f"Migration warning (persone.data_uscita): {e}")
+                conn.rollback()
+
         finally:
             if has_lock:
                 try:

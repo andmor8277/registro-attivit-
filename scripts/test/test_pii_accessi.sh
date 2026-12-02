@@ -96,8 +96,20 @@ ck "senza token -> 401"  "$(curl -s -o /dev/null -w '%{http_code}' --max-time 20
 ck "lista inesistente -> 404" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$D/liste-torneo/999999/giocatori" -H "Authorization: Bearer $TADM")" "404"
 
 echo "--- infortuni: le note cliniche solo a chi se ne occupa ---"
+# La data la calcola Postgres, non la copia incollata nel file. Qui c'era `2026-11-10` con
+# `giorni_assenza: 20`, e `crea_infortunio` calcola `data_fine = data_inizio + giorni_assenza`
+# (infortuni.py:110) = 2026-11-30. La GET chiede `?attivi=true`, che e' `data_fine IS NULL OR
+# data_fine >= CURRENT_DATE`: il 30 novembre le cinque asserzioni qui sotto erano verdi, dal 1°
+# dicembre sono diventate rosse da sole senza che nessuno toccasse niente -- lo stesso difetto dei
+# conteggi scritti a mano sui test PROD, con le date al posto dei numeri.
+DI=$(q "SELECT to_char(CURRENT_DATE - 5,'YYYY-MM-DD');")
+[ -n "$DI" ] || { echo "  FAIL data_inizio non letta dal DB: le cinque asserzioni sotto misurerebbero il vuoto"; echo "  $pass passati, $((fail+1)) falliti (prerequisiti)"; exit 1; }
 curl -s -o /dev/null --max-time 20 -X POST "$D/infortuni/" -H "Content-Type: application/json" -H "Authorization: Bearer $TADM" \
-  -d "{\"persona_id\":$PID,\"categoria_id\":$CATP,\"data_inizio\":\"2026-11-10\",\"giorni_assenza\":20,\"tipo_infortunio\":\"__test_pii__tipo\",\"note\":\"__test_pii__nota\"}"
+  -d "{\"persona_id\":$PID,\"categoria_id\":$CATP,\"data_inizio\":\"$DI\",\"giorni_assenza\":20,\"tipo_infortunio\":\"__test_pii__tipo\",\"note\":\"__test_pii__nota\"}"
+# Premessa asserita: se la riga non e' "attiva" le cinque sotto sono rosse (o verdi) per il calendario
+# e non per il filtro sulle note, che e' cio' che questo blocco misura.
+ck "l'infortunio seminato E' attivo (data_fine = oggi+15)" \
+   "$(q "SELECT CASE WHEN data_fine IS NULL THEN 'attivo-null' WHEN data_fine >= CURRENT_DATE THEN 'attivo' ELSE 'SCADUTO' END FROM infortuni WHERE tipo_infortunio='__test_pii__tipo'")" "attivo"
 ck "l'infortunio e' visibile"            "$(tipo_inf "$TADM")" "VALORE"
 ck "infermeria/admin vede le note"       "$(nota_inf "$TADM")" "VALORE"
 ck "mister NON vede le note"             "$(nota_inf "$TMNO")" "null"

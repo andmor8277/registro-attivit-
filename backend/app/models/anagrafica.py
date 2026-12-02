@@ -73,6 +73,19 @@ class Persona(Base):
     tel_ragazzo = Column(String(255), nullable=True)
     tel_nonni = Column(String(255), nullable=True)
     societa_provenienza = Column(String(100), nullable=True)
+    # Il giorno dal quale il ragazzo NON fa piu' parte della societa' (trasferimento, rinuncia,
+    # fine attivita'). Non e' un booleano da mettere e togliere: e' una data, e la data e' il
+    # senso della domanda di chi la inserisce ("e' stata trasferita AD UN ALTRA società", quindi
+    # da un giorno preciso). `NULL` = ancora tesserato. La data e' quella dell'uscita, non
+    # l'ultimo giorno in lista: dal giorno di `data_uscita` in poi il ragazzo non compare in
+    # nessun roster, mentre una data futura lo tiene ancora in lista fino a quel giorno (la
+    # segreteria registra il passaggio il giorno stesso, non la sera prima).
+    #
+    # Cancellare la riga di anagrafica invece di mettere questa data cancella anche lo storico:
+    # `DELETE /persone/{id}` si porta via registro, valutazioni, infortuni, schede, liste torneo
+    # e convocazioni (routers/persone.py). Le righe dello storico sono agganciate a `persona_id`,
+    # quindi finche' questa riga esiste, esiste anche il suo passato.
+    data_uscita = Column(Date, nullable=True)
     scadenza_certificato_2 = Column(Date, nullable=True)
     ricevuta_preiscrizione = Column(String(50), nullable=True)
     ricevuta_iscrizione = Column(String(50), nullable=True)

@@ -15,6 +15,14 @@
       <div class="header-center">
         <span class="titolo-toolbar">{{ isNuovo ? 'Nuova Iscrizione' : 'Modulo Iscrizione Atleta' }}</span>
         <span v-if="categoriaNome" class="badge-cat">{{ categoriaNome }}</span>
+        <!-- Non e' un decoro: senza questo badge, chi apre la scheda di una ragazza trasferita
+             vede un modulo identico a quello di un ragazzo in lista, e l'unica cosa che lo
+             distingue e' un campo in fondo alla pagina. -->
+        <span
+          v-if="giocatore && giocatore.data_uscita"
+          class="badge-uscita"
+          :title="titoloBadgeUscita"
+        >Non tesserato</span>
       </div>
 
       <div class="header-right">
@@ -209,6 +217,20 @@
             <div class="field-val">
               <input v-if="editMode" v-model="scheda.scadenza_certificato_2" type="date" class="sheet-input" />
               <span v-else class="sheet-text">{{ formatData(scheda.scadenza_certificato_2) }}</span>
+            </div>
+          </div>
+
+          <div class="field-row field-row-uscita">
+            <span class="field-label">DATA USCITA</span>
+            <div class="field-val">
+              <input
+                v-if="editMode && puoScrivereUscita"
+                v-model="scheda.data_uscita"
+                type="date"
+                class="sheet-input"
+              />
+              <span v-else class="sheet-text" :class="{ 'uscita-attiva': !!scheda.data_uscita }">{{ scheda.data_uscita ? formatData(scheda.data_uscita) : '---' }}</span>
+              <span v-if="editMode && puoScrivereUscita" class="field-hint">{{ suggerimentoUscita }}</span>
             </div>
           </div>
 
@@ -581,6 +603,7 @@ const scheda = reactive({
   prof_mamma: '',
   societa_provenienza: '',
   scadenza_certificato_2: '',
+  data_uscita: '',
   note: '',
   taglia: '',
   dotazione_materiale: {},
@@ -595,6 +618,36 @@ const scheda = reactive({
   anamnesi: '',
   nome_papa: '',
   nome_mamma: ''
+})
+
+// La data uscita non la scrive un mister: e' una decisione di tesseramento, perche' toglie un
+// ragazzo da tutti gli elenchi della societa' (registro, convocazioni, fogli torneo, certificati).
+// Il backend applica la stessa regola in `PUT /persone/{id}` e risponde 403; qui si nasconde il
+// campo per non far scoprire la cosa a chi prova a cambiare una data e salva.
+const puoScrivereUscita = computed(() => {
+  const u = utenteAttivo.value
+  return !!(u && (u.is_admin || u.is_super_admin || u.ruolo === 'segreteria'))
+})
+
+// Il testo sta qui e non nel template perche' e' l'unica riga della pagina che spiega una cosa
+// DISTRUTTIVA: chi mette la data non sta "riempiendo un campo", sta facendo sparire un ragazzo da
+// venti schermate. Detto a meta' rischia di essere letto come un campo anagrafico qualunque.
+const suggerimentoUscita = computed(() => {
+  if (scheda.data_uscita) {
+    return 'Dal ' + formatData(scheda.data_uscita) + " il ragazzo non compare piu' in nessun elenco " +
+      '(registro, convocazioni, fogli torneo). Il suo storico RESTA: presenze, infortuni e ' +
+      'valutazioni restano agganciati a questa scheda.'
+  }
+  return "Giorno del trasferimento ad altra societa' o della rinuncia. Lasciandolo vuoto il ragazzo resta in lista."
+})
+
+// Anche il `title` del badge sta nel script: in un'espressione del template le stringhe si
+// scrivono fra virgolette semplici, e un apostrofo italiano ("piu'") le chiude a meta'.
+const titoloBadgeUscita = computed(() => {
+  const d = giocatore.value && giocatore.value.data_uscita
+  if (!d) return ''
+  return "Uscito il " + formatData(d) + ": non compare piu' in nessun elenco. " +
+    "Il suo storico resta agganciato a questa scheda."
 })
 
 const rate = reactive({
@@ -661,7 +714,12 @@ onMounted(async () => {
   if (!id) return
 
   try {
-    const res = await getPersone()
+    // `includiUsciti: true` NON e' un dettaglio: questa pagina trova il ragazzo cercando l'id
+    // nell'elenco di `GET /persone/`. Col filtro di default, la scheda di un ragazzo con la data
+    // uscita diventerebbe irraggiungibile -- e "non perdere il suo storico" si ridurrebbe a
+    // "il storico c'e' nel DB e nessuno lo puo' aprire". La scheda e' il posto dove si va a
+    // LEGGERE quello storico, e dove si toglie la data se il ragazzo torna tesserato.
+    const res = await getPersone(undefined, undefined, { includiUsciti: true })
     const arr = Array.isArray(res) ? res : (res?.data || [])
     giocatore.value = arr.find(p => p.id === parseInt(id))
 
@@ -735,6 +793,7 @@ function caricaDatiGiocatore() {
   scheda.prof_mamma = giocatore.value.prof_mamma || ''
   scheda.societa_provenienza = giocatore.value.societa_provenienza || ''
   scheda.scadenza_certificato_2 = giocatore.value.scadenza_certificato_2 ? String(giocatore.value.scadenza_certificato_2).slice(0, 10) : ''
+  scheda.data_uscita = giocatore.value.data_uscita ? String(giocatore.value.data_uscita).slice(0, 10) : ''
   scheda.comune_nato = giocatore.value.comune_nato || ''
   scheda.taglia = giocatore.value.taglia || ''
   scheda.note = giocatore.value.note || ''
@@ -910,6 +969,12 @@ async function salvaDati() {
       codice_fiscale: giocatoreEdit.codice_fiscale || null,
       scadenza_certificato: giocatoreEdit.scadenza_certificato || null,
       scadenza_certificato_2: scheda.scadenza_certificato_2 || null,
+      // `|| null` e' quello che permette di TOGLIERLA: la PUT scrive solo i campi presenti nel
+      // payload, quindi un campo assente non viene toccato e un campo a null viene scritto null.
+      // Se qui ci fosse `undefined`, la segreteria che svuota il campo non riuscirebbe a
+      // riammettere il ragazzo in lista (e' il difetto che il commento in `update_persona`
+      // racconta per i telefoni).
+      data_uscita: scheda.data_uscita || null,
       categoria_id: isNuovo.value ? categoriaIdNuovo.value : giocatore.value.categoria_id,
       residenza: scheda.residenza || null,
       indirizzo: scheda.indirizzo || null,
@@ -1018,6 +1083,20 @@ async function salvaDati() {
   padding: 0.2rem 0.5rem;
   border-radius: 6px;
   text-transform: uppercase;
+}
+
+/* Colori da global.css (l'unica fonte del tema, che qui e' solo chiaro): un letterale pensato
+   per un tema scuro non da' nessun errore, rende solo la scritta illeggibile a schermo. */
+.badge-uscita {
+  background: var(--color-warning-soft, #fdf3e0);
+  border: 1px solid var(--color-accent, #f59e0b);
+  color: var(--color-warning, #b45309);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.2rem 0.5rem;
+  border-radius: 6px;
+  text-transform: uppercase;
+  cursor: help;
 }
 
 .btn-tool {
@@ -1191,6 +1270,22 @@ async function salvaDati() {
   padding: 3px 6px;
   display: flex;
   align-items: center;
+}
+
+/* Il suggerimento della data uscita va SOTTO il campo, non in un `title`: su un telefono un
+   `title` non esiste, e questa e' l'unica riga che avvisa chi la mette che sta facendo sparire
+   un ragazzo da tutti gli elenchi. `flex-basis: 100%` perche' `.field-val` e' un flex row. */
+.field-hint {
+  flex: 0 0 100%;
+  font-size: 0.68rem;
+  line-height: 1.35;
+  color: var(--color-text-muted, #98a1ad);
+  margin-top: 0.25rem;
+}
+
+.uscita-attiva {
+  color: var(--color-warning, #b45309);
+  font-weight: 700;
 }
 
 .sheet-text {

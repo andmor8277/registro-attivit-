@@ -1,11 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
 from .. import models
 from ..database import get_db
 from ..routers.auth import get_current_user, get_admin
 from ..core.deps import get_societa_filter
+from ..core.tesseramento import FRAMMENTO_ORM
 from ..models import Utente, UtenteCategoria
 from pydantic import BaseModel
 from typing import Optional, List, Dict
@@ -377,8 +378,14 @@ def importa_giocatori(nuova_categoria_id: int, db: Session = Depends(get_db), cu
         return {"ok": True, "giocatori_importati": 0, "messaggio": "Nessuna categoria precedente trovata"}
     
     vecchia_cat = vecchie[0]
+    # Solo i ragazzi ancora tesserati (regola in `core/tesseramento.py`). Senza questo filtro,
+    # ogni nuova stagione riporterebbe dentro i trasferiti: l'importazione COPIA la riga di
+    # anagrafica dalla categoria archiviata dell'anno prima, quindi un ragazzo andato via a
+    # marzo rinascerebbe in lista a settembre con un `data_uscita` gia' scritto -- invisibile lo
+    # stesso, ma con una riga in piu' che nessuno ha messo e nessuno si spieghera'.
     giocatori = db.query(models.Persona).filter(
-        models.Persona.categoria_id == vecchia_cat.id
+        models.Persona.categoria_id == vecchia_cat.id,
+        text(FRAMMENTO_ORM)
     ).all()
     
     importati = 0

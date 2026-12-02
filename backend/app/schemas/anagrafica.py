@@ -41,6 +41,11 @@ class PersonaCreate(BaseModel):
     tel_ragazzo: Optional[str] = None
     tel_nonni: Optional[str] = None
     societa_provenienza: Optional[str] = None
+    # Il giorno dal quale il ragazzo non fa piu' parte della societa' (None = ancora tesserato).
+    # Deve stare qui, non solo nel modello: `PUT /persone/{id}` scrive solo i campi presenti nel
+    # payload perche' Pydantic scarta quelli non dichiarati, quindi un campo assente da questo
+    # schema non e' "non ancora esposto", e' un campo che nessuna schermata puo' piu' scrivere.
+    data_uscita: Optional[date] = None
     scadenza_certificato_2: Optional[date] = None
     ricevuta_preiscrizione: Optional[str] = None
     ricevuta_iscrizione: Optional[str] = None
@@ -82,6 +87,7 @@ class PersonaOut(BaseModel):
     tel_ragazzo: Optional[str] = None
     tel_nonni: Optional[str] = None
     societa_provenienza: Optional[str] = None
+    data_uscita: Optional[date] = None
     scadenza_certificato_2: Optional[date] = None
     ricevuta_preiscrizione: Optional[str] = None
     ricevuta_iscrizione: Optional[str] = None

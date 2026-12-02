@@ -46,10 +46,17 @@ export const getCategoriaUtenti = (categoriaId) => api.get('/categorie/' + categ
 export const getCategoriaResponsabili = (categoriaId) => api.get('/categorie/' + categoriaId + '/responsabili')
 export const assegnaCategoriaUtenti = (categoriaId, utenteIds) => api.put('/categorie/' + categoriaId + '/utenti', { utente_ids: utenteIds })
 export const importaGiocatori = (nuovaCategoriaId) => api.post('/categorie/importa-giocatori/' + nuovaCategoriaId)
-export const getPersone = (categoriaId, societaId) => {
+export const getPersone = (categoriaId, societaId, opts = {}) => {
   const params = new URLSearchParams()
   if (categoriaId) params.append('categoria_id', categoriaId)
   if (societaId) params.append('societa_id', societaId)
+  // QUESTA E' UNA WHITELIST: una chiave non elencata qui viene scartata in silenzio, senza
+  // errore e senza log (e' il difetto che ha reso inutile l'interruttore "Tutte le categorie"
+  // in Tornei.vue -- la pagina passava `scope`, il wrapper lo buttava, e sembrava funzionare).
+  // `includiUsciti` e' la terza chiave e senza di essa nessuna schermata puo' piu' vedere un
+  // ragazzo con la data uscita: il default e' il roster dei tesserati, perche' e' cio' che
+  // chiede chi convoca, chi fa il foglio di un torneo e chi stampa le matricole.
+  if (opts.includiUsciti) params.append('includi_usciti', 'true')
   const qs = params.toString()
   return api.get('/persone/' + (qs ? `?${qs}` : ''))
 }

@@ -9,6 +9,7 @@ from ..database import get_db
 from ..models import (Convocazione, ConvocazioneGara, ConvocazioneGiocatore, Persona, Utente,
                       Torneo, TorneoGara)
 from .auth import get_current_user
+from ..core.tesseramento import FRAMMENTO_ORM
 
 router = APIRouter(prefix="/convocazioni", tags=["convocazioni"])
 
@@ -837,7 +838,10 @@ def presenze_settimana(categoria_id: int, data_gara: date, db: Session = Depends
     # Codici assenza
     codici_assenza = [c.codice for c in db.query(CodicePresenza).filter(CodicePresenza.tipo == "assenza").all()]
 
-    persone = db.query(Persona).filter(Persona.categoria_id == categoria_id).all()
+    persone = db.query(Persona).filter(
+        Persona.categoria_id == categoria_id,
+        text(FRAMMENTO_ORM)
+    ).all()
     result = []
     for p in persone:
         count = db.query(Registro).filter(

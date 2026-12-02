@@ -89,6 +89,18 @@
       </template>
     </div>
 
+    <!-- Il registro E' lo storico che si vuole conservare: se le righe sparissero insieme alla
+         data uscita, "non perdere il suo storico" varrebbe "il storico c'e' nel database e nessuno
+         lo puo' leggere". L'interruttore sta FUORI dalla pill perche' a 390px la pill era gia'
+         piena: era li' che il pulsante "Mese" finiva irraggiungibile (nota nel test del registro). -->
+    <div class="riga-usciti">
+      <label class="toggle-usciti" title="Mostra anche i ragazzi con la data uscita: le loro presenze restano, sono le uniche righe di storico che hanno.">
+        <input type="checkbox" v-model="mostraUsciti" />
+        <span>Mostra non più tesserati</span>
+      </label>
+      <span v-if="mostraUsciti && uscitiInVista" class="nota-usciti">{{ uscitiInVista }} {{ uscitiInVista === 1 ? 'ragazzo' : 'ragazzi' }} senza tessera in questo elenco.</span>
+    </div>
+
     <div class="legenda">
       <span v-for="c in codiciOrdinati" :key="c.codice" :class="['badge', c.tipo]">
         <span class="badge-code">{{ c.codice }}</span>
@@ -122,7 +134,7 @@
             <tr v-for="(persona, idx) in personeAlfabetiche" :key="persona.id">
               <td class="td-num">{{ idx + 1 }}</td>
               <td class="td-nome">
-                <span class="persona-name">{{ persona.cognome }} {{ persona.nome }}</span>
+                <span class="persona-name">{{ persona.cognome }} {{ persona.nome }}</span><span v-if="persona.data_uscita" class="badge-uscita" :title="motivoUscita(persona)">uscito</span>
               </td>
               <td v-for="g in giorniVisibili" :key="g.data"
                 class="cella"
@@ -166,7 +178,7 @@
                 <tr v-for="(persona, idx) in personePerCategoria(cat)" :key="persona.id">
                   <td class="td-num">{{ idx + 1 }}</td>
                   <td class="td-nome">
-                    <span class="persona-name">{{ persona.cognome }} {{ persona.nome }}</span>
+                    <span class="persona-name">{{ persona.cognome }} {{ persona.nome }}</span><span v-if="persona.data_uscita" class="badge-uscita" :title="motivoUscita(persona)">uscito</span>
                   </td>
                   <td v-for="g in giorniVisibiliPortieri" :key="g.data"
                     class="cella"
@@ -220,7 +232,7 @@
               <tr v-for="(persona, idx) in personePerGruppo(gruppo)" :key="persona.id">
                 <td class="td-num">{{ idx + 1 }}</td>
                 <td class="td-nome">
-                  <span class="persona-name">{{ persona.cognome }} {{ persona.nome }}</span>
+                  <span class="persona-name">{{ persona.cognome }} {{ persona.nome }}</span><span v-if="persona.data_uscita" class="badge-uscita" :title="motivoUscita(persona)">uscito</span>
                 </td>
                 <td v-for="g in getGiorniVisibili(gruppo)" :key="g.data"
                   class="cella"
@@ -429,6 +441,21 @@ const lunedi = ref(lunediDi(oggi))   // lunedi' della settimana mostrata
 // quelle di un altro mese gonfierebbe i totali di mese -- e il numero sbagliato uscirebbe anche dal
 // foglio stampato.
 const registroExtra = ref([])
+
+// Le righe di un ragazzo con la data uscita spariscono dal registro col filtro del backend
+// (`core/tesseramento.py`), e il registro E' il suo storico: senza questo interruttore la
+// domanda "il suo storico lo perdo?" avrebbe risposta sì a schermo anche se i 33 giorni di
+// presenze sono tutti ancora li' nel DB.
+const mostraUsciti = ref(false)
+const uscitiInVista = computed(() => persone.value.filter(p => !!p.data_uscita).length)
+
+// Il `title` sta nel script: in un'espressione del template le stringhe si scrivono fra
+// virgolette semplici e un apostrofo italiano ("piu'") le chiuderebbe a meta'.
+function motivoUscita(persona) {
+  const d = persona && persona.data_uscita ? String(persona.data_uscita).slice(0, 10) : ''
+  return "Uscito " + (d ? "il " + d : "") + ": le sue presenze restano qui. Non compare piu' in " +
+    "convocazioni, fogli torneo e matricole."
+}
 
 // Il mese iniziale DEVE essere quello della finestra aperta, non "il mese di oggi": il 1° gennaio
 // che cade di venerdi' apre la settimana 28/12-3/01, che e' una settimana DI DICEMBRE (il giovedi'
@@ -804,7 +831,7 @@ const gruppiList = ref([])
 async function loadPersone() {
   if (!categoriaId.value || isNaN(categoriaId.value)) return
   try {
-    const p = await getPersone(categoriaId.value)
+    const p = await getPersone(categoriaId.value, null, { includiUsciti: mostraUsciti.value })
     persone.value = p.data
   } catch(e) { console.error('Error loading persone:', e) }
   try {
@@ -821,6 +848,13 @@ async function loadPersone() {
     }
   })
 }
+
+// La lista la decide il server, non un `filter` qui in mezzo: se questa pagina si filtrasse da
+// sola, si comporterebbe in un modo e le altre che pescano lo stesso roster da `GET /persone/` in
+// un altro, e la differenza la vedrebbe solo chi le confronta.
+watch(mostraUsciti, async () => {
+  await loadPersone()
+})
 async function loadCategoria() {
   const res = await getCategorie()
   const cat = res.data.find(c => c.id === categoriaId.value)
@@ -1167,6 +1201,48 @@ tr:last-child td {
 
 .th-num, .td-num { width: 40px; color: var(--color-text-muted); font-size: 0.75rem; }
 .th-nome, .td-nome { text-align: left; min-width: 150px; padding-left: 1rem; }
+
+/* Riga dell'interruttore "non piu' tesserati". Colori da global.css: l'app ha un solo tema
+   (chiaro) e un letterale pensato per uno scuro non da' nessun errore, rende solo la scritta
+   illeggibile a schermo. */
+.riga-usciti {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0 0 0.7rem;
+}
+
+.toggle-usciti {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  color: var(--color-text-secondary);
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.toggle-usciti input { cursor: pointer; }
+
+.nota-usciti { font-size: 0.72rem; color: var(--color-warning); }
+
+.badge-uscita {
+  margin-left: 0.4rem;
+  background: var(--color-warning-soft);
+  border: 1px solid var(--color-accent);
+  color: var(--color-warning);
+  font-size: 0.6rem;
+  font-weight: 700;
+  padding: 0.05rem 0.3rem;
+  border-radius: 5px;
+  text-transform: uppercase;
+  cursor: help;
+}
 .th-tot, .td-tot { min-width: 60px; }
 
 .th-weekend {

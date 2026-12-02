@@ -16,6 +16,7 @@ from ..utils.codice_fiscale import genera_codice_fiscale
 from ..core import encryption
 from ..core.naming import format_nome, format_cognome
 from ..core.deps import get_societa_filter, resolve_tenant_societa_id
+from ..core.tesseramento import frammento_tesserato
 from ..core.encryption import (
     safe_encrypt,
     safe_decrypt,
@@ -36,6 +37,7 @@ def get_persone(
     request: Request,
     categoria_id: Optional[int] = None,
     societa_id: Optional[int] = Query(None),
+    includi_usciti: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: Utente = Depends(get_current_user)
 ):
@@ -71,7 +73,8 @@ def get_persone(
                     p.pagamenti_in_regola,
                     p.tel_ragazzo, p.tel_nonni, p.societa_provenienza, p.scadenza_certificato_2,
                     p.ricevuta_preiscrizione, p.ricevuta_iscrizione, p.ricevuta_saldo,
-                    p.safeguarding_accettato, p.regole_accettate, p.dotazione_materiale
+                    p.safeguarding_accettato, p.regole_accettate, p.dotazione_materiale,
+                    p.data_uscita
                     {cat_label}
             FROM persone p
             LEFT JOIN categorie pc ON p.categoria_id = pc.id
@@ -86,7 +89,8 @@ def get_persone(
                     p.anamnesi, p.taglia, p.note,
                     p.pagamenti_in_regola,
                     p.tel_ragazzo, p.tel_nonni, p.societa_provenienza, p.scadenza_certificato_2,
-                    p.safeguarding_accettato, p.regole_accettate, p.dotazione_materiale
+                    p.safeguarding_accettato, p.regole_accettate, p.dotazione_materiale,
+                    p.data_uscita
                     {cat_label}
             FROM persone p
             LEFT JOIN categorie pc ON p.categoria_id = pc.id
@@ -98,7 +102,8 @@ def get_persone(
                     p.numero_maglia, p.scadenza_certificato, p.societa_id,
                     p.residenza, p.indirizzo, p.cittadinanza,
                     p.email1, p.email2, p.taglia, p.note,
-                    p.pagamenti_in_regola
+                    p.pagamenti_in_regola,
+                    p.data_uscita
                     {cat_label}
             FROM persone p
             LEFT JOIN categorie pc ON p.categoria_id = pc.id
@@ -120,6 +125,21 @@ def get_persone(
         # Usa COALESCE per includere persone con societa_id NULL ma categoria con societa_id valido
         conditions.append("COALESCE(p.societa_id, pc.societa_id) = :sid")
         params["sid"] = societa_id
+    if not includi_usciti:
+        # La regola sta in `core/tesseramento.py`, perche' e' la stessa dell'importazione dei
+        # giocatori dall'anno scorso, dei conteggi di Convocazioni e del guard del foglio torneo:
+        # quattro porte, una regola sola. Qui e' il punto che le chiude tutte e venti le schermate
+        # che pescano il roster da `GET /persone/`.
+        #
+        # La riga di anagrafica RESTA: e' questa la strada non distruttiva per un trasferimento,
+        # perche' `registro`, `valutazioni`, `infortuni` e `schede_allenamento` sono agganciati a
+        # persona_id e sopravvivono finche' esiste la riga. `DELETE /persone/{id}` fa il contrario
+        # e si porta via anche quello storico.
+        #
+        # Nessun gate di ruolo su `includi_usciti`: chi ha un login vede gia' il roster della
+        # propria societa' col filtro e senza. Il filtro serve a NON proporre un ragazzo che non
+        # c'e' piu' (sarebbe convocabile e finirebbe nel foglio da consegnare), non a nasconderlo.
+        conditions.append(frammento_tesserato("p"))
 
     if conditions:
         query += " WHERE " + " AND ".join(conditions)
@@ -141,6 +161,10 @@ def get_persone(
 def create_persona(p: schemas.PersonaCreate, request: Request = None, db: Session = Depends(get_db), current_user: Utente = Depends(get_persona_staff)):
     societa_id = resolve_tenant_societa_id(current_user, getattr(p, 'societa_id', None), request, categoria_id=p.categoria_id, db=db)
     data = p.model_dump()
+    # Nessun ragazzo nasce gia' uscito, e comunque non lo scrive un mister: stesso gate della
+    # PUT, perche' `POST /persone/` e' aperto agli stessi quattro ruoli.
+    if data.get("data_uscita") and not (current_user.is_admin or current_user.is_super_admin or current_user.ruolo == 'segreteria'):
+        raise HTTPException(status_code=403, detail="Solo la segreteria puo' registrare una data uscita")
     data["societa_id"] = societa_id
     if data.get("pagamenti_in_regola") is None:
         data["pagamenti_in_regola"] = True
@@ -177,6 +201,18 @@ def update_persona(persona_id: int, p: schemas.PersonaCreate, db: Session = Depe
     # chiamata anche con payload parziali ({rata1: null}, {pagamenti_in_regola: value}) e
     # cosi' si azzererebbero nome, codice fiscale e telefoni a ogni modifica di una rata.
     presenti = p.model_fields_set
+    # `data_uscita` non la scrive un mister: e' una decisione di tesseramento (toglie un ragazzo
+    # da TUTTI i roster della societa' -- Registro, Convocazioni, fogli torneo, infermeria) e
+    # `PUT /persone/{id}` e' aperto anche a mister e infermeria, perche' `get_persona_staff`
+    # comprende quattro ruoli. Il paragone e' con il valore gia' a terra perche' il payload della
+    # scheda manda sempre tutti i campi: se bastasse "il campo e' presente nel payload", ogni
+    # salvataggio di un mister su un ragazzo ancora tesserato diventerebbe un 403.
+    if "data_uscita" in presenti and p.data_uscita != persona.data_uscita:
+        if not (current_user.is_admin or current_user.is_super_admin or current_user.ruolo == 'segreteria'):
+            raise HTTPException(
+                status_code=403,
+                detail="Solo la segreteria puo' registrare o togliere la data uscita di un ragazzo"
+            )
     data = {k: v for k, v in p.dict().items() if k in presenti}
     if data.get("cognome"): data["cognome"] = format_cognome(data["cognome"])
     if data.get("nome"): data["nome"] = format_nome(data["nome"])
