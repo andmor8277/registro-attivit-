@@ -454,3 +454,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - PDF allenamenti: gli elementi escono alla scala della lavagna che il mister ha sullo schermo, non di una lavagna da 800 px
+
+## [7.18.0] - 2026-12-02
+
+### Added
+- Data uscita giocatore: togliere un ragazzo dalle liste senza perdere il suo storico

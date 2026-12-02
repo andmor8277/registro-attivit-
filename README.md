@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.17.0**.
+La versione attuale è **v7.18.0**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -104,6 +104,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.18.0 (2026-12-02)
+
+- Data uscita giocatore: togliere un ragazzo dalle liste senza perdere il suo storico
 ### 🎉 Novità v7.17.0 (2026-11-30)
 
 - PDF allenamenti: gli elementi escono alla scala della lavagna che il mister ha sullo schermo, non di una lavagna da 800 px
