@@ -87,8 +87,20 @@ ck "mister non assegnato alla cat $CATP: email null" "$(campo $L3 "$TMNO" email1
 ck "i giocatori restano tutti elencati ($NG3)" "$(curl -s --max-time 20 "$P/liste-torneo/$L3/giocatori" -H "Authorization: Bearer $TMNO" | python3 -c "import sys,json;print(len(json.load(sys.stdin)))" 2>/dev/null)" "$NG3"
 
 echo "--- infortuni: note riservate ---"
+# La data la calcola Postgres, non la copia incollata nel file. Qui c'era `2026-11-10` con
+# `giorni_assenza: 20`, e `crea_infortunio` calcola `data_fine = data_inizio + giorni_assenza`
+# (infortuni.py:110) = 2026-11-30, mentre la GET chiede `?attivi=true` = `data_fine IS NULL OR
+# data_fine >= CURRENT_DATE`. Dal 1° dicembre le due asserzioni qui sotto erano rosse DA SOLE,
+# senza che nessuno toccasse il codice: lo stesso difetto, copia-incollato, di test_pii_accessi.sh
+# su DEV (nota in AGENTS.md: le DATE scritte a mano scadono come i numeri scritti a mano).
+DI=$(q "SELECT to_char(CURRENT_DATE - 5,'YYYY-MM-DD');")
+[ -n "$DI" ] || { echo "  FAIL data_inizio non letta dal DB: le due asserzioni sotto misurerebbero il vuoto"; echo "  $pass passati, $((fail+1)) falliti (prerequisiti)"; exit 1; }
 curl -s -o /dev/null --max-time 20 -X POST "$P/infortuni/" -H "Content-Type: application/json" -H "Authorization: Bearer $TADM" \
-  -d "{\"persona_id\":$PID,\"categoria_id\":$CATP,\"data_inizio\":\"2026-11-10\",\"giorni_assenza\":20,\"tipo_infortunio\":\"__test_pii__tipo\",\"note\":\"__test_pii__nota\"}"
+  -d "{\"persona_id\":$PID,\"categoria_id\":$CATP,\"data_inizio\":\"$DI\",\"giorni_assenza\":20,\"tipo_infortunio\":\"__test_pii__tipo\",\"note\":\"__test_pii__nota\"}"
+# Premessa asserita: se la riga non e' "attiva" le due asserzioni sotto sono rosse (o verdi) per il
+# calendario e non per il filtro sulle note, che e' cio' che questo blocco misura.
+ck "l'infortunio seminato E' attivo (data_fine = oggi+15)" \
+   "$(q "SELECT CASE WHEN data_fine IS NULL THEN 'attivo-null' WHEN data_fine >= CURRENT_DATE THEN 'attivo' ELSE 'SCADUTO' END FROM infortuni WHERE tipo_infortunio='__test_pii__tipo'")" "attivo"
 nota() { curl -s --max-time 20 "$P/infortuni/?attivi=true" -H "Authorization: Bearer $1" \
   | python3 -c "import sys,json
 d=json.load(sys.stdin)
