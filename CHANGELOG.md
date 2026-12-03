@@ -459,3 +459,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Data uscita giocatore: togliere un ragazzo dalle liste senza perdere il suo storico
+
+## [7.19.0] - 2026-12-03
+
+### Added
+- Lavagna: penna a mano libera e testo scritto direttamente sul campo; SchedaGiocatore leggibile sul telefono e modifiche non salvate che non si perdono
