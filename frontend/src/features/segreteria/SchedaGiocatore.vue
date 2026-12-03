@@ -518,7 +518,7 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import {
   getPersone,
   updatePersona,
@@ -814,24 +814,136 @@ function caricaDatiGiocatore() {
   rate.rata3 = giocatore.value.rata3 != null ? giocatore.value.rata3 : ''
   rate.rata4 = giocatore.value.rata4 != null ? giocatore.value.rata4 : ''
   rate.saldo = giocatore.value.rata_saldo != null ? giocatore.value.rata_saldo : ''
+
+  // I dati arrivano dopo: se nel frattempo qualcuno e' gia' in modalita' modifica, lo snapshot va
+  // spostato sui valori caricati, altrimenti ogni campo del ragazzo risulterebbe "modificato" e
+  // il prompt si accenderebbe su un lavoro che nessuno ha fatto.
+  if (editMode.value) snapshotModifiche = statoScheda()
+}
+
+// ── modifiche non salvate ────────────────────────────────────────────────────────────
+// «Fine Modifica» (la matita in testata) NON salva: esce dalla modifica e basta. Senza questo
+// controllo il lavoro digitato viene buttato via in silenzio, senza una riga a schermo. E'
+// costato una giornata di lavoro al titolare il 2026-12-03: la DATA USCITA di una ragazza
+// trasferita era stata messa, «salvata» con Fine Modifica e mai partita dal telefono (misurato:
+// zero PUT su /persone/ in 6 ore, campo ancora NULL nel DB). Un campo che sembra non funzionare
+// viene attribuito all'app, ed e' giusto: e' l'app che non dice niente.
+//
+// Il confronto e' sui TRE gli oggetti che `salvaDati` manda, non su una lista di campi riscritta
+// qui: una seconda lista sarebbe una seconda verità, e il giorno che un campo nuovo entra nel
+// payload senza entrare nella lista il controllo diventerebbe cieco senza dirlo.
+const ETICHETTE_CAMPI = {
+  cognome: 'COGNOME', nome: 'NOME', data_nascita: 'DATA DI NASCITA', sesso: 'SESSO',
+  numero_maglia: 'NUMERO MAGLIA', matricola: 'MATRICOLA', codice_fiscale: 'CODICE FISCALE',
+  scadenza_certificato: 'SCADENZA CERTIFICATO',
+  residenza: 'RESIDENZA', indirizzo: 'IN VIA', cittadinanza: 'CITTADINANZA',
+  tel_ragazzo: 'TEL RAGAZZO', tel_papa: "TEL PAPA'", tel_mamma: "TEL MAMMA",
+  tel_nonni: 'TEL NONNI', prof_papa: "PROFESSIONE PAPA'", prof_mamma: 'PROFESSIONE MAMMA',
+  societa_provenienza: "SOCIETA' DI PROVENIENZA", comune_nato: 'COMUNE DI NASCITA',
+  scadenza_certificato_2: 'SCADENZA CERTIFICATO 2', data_uscita: 'DATA USCITA',
+  note: 'NOTE', taglia: 'TAGLIA', dotazione_materiale: 'DOTAZIONE MATERIALE',
+  email1: 'EMAIL 1', email2: 'EMAIL 2',
+  ricevuta_preiscrizione: 'RICEVUTA PREISCRIZIONE', ricevuta_iscrizione: 'RICEVUTA ISCRIZIONE',
+  ricevuta_saldo: 'RICEVUTA SALDO', safeguarding_accettato: 'SAFEGUARDING',
+  regole_accettate: 'REGOLE ACCETTATE', anamnesi: 'ANAMNESI',
+  nome_papa: "NOME PAPA'", nome_mamma: 'NOME MAMMA',
+  totale_da_pagare: 'TOTALE DA PAGARE', iscrizione: 'RATA ISCRIZIONE', rata1: 'RATA 1',
+  rata2: 'RATA 2', rata3: 'RATA 3', rata4: 'RATA 4', saldo: 'SALDO'
+}
+
+let snapshotModifiche = null
+
+function statoScheda() {
+  return JSON.stringify({ anagrafica: giocatoreEdit, scheda, rate })
+}
+
+// Ritorna le etichette dei campi cambiati dall'ingresso in modifica. Vuoto = niente da perdere.
+function campiModificati() {
+  if (!snapshotModifiche) return []
+  let prima
+  try {
+    prima = JSON.parse(snapshotModifiche)
+  } catch (e) {
+    // Uno snapshot illeggibile non deve bloccare l'uscita: meglio un prompt in meno che una
+    // pagina da cui non si esce piu'. Il motivo comunque si vede in console.
+    console.error('SchedaGiocatore: snapshot modifiche illeggibile', e)
+    return []
+  }
+  const ora = JSON.parse(statoScheda())
+  const cambiati = []
+  for (const gruppo of ['anagrafica', 'scheda', 'rate']) {
+    const p = prima[gruppo] || {}
+    const o = ora[gruppo] || {}
+    for (const k of new Set([...Object.keys(p), ...Object.keys(o)])) {
+      const a = p[k]
+      const b = o[k]
+      if (JSON.stringify(a) === JSON.stringify(b)) continue
+      // '' e null sono lo stesso stato per chi guarda lo schermo: la scheda arriva dal server con
+      // i campi vuoti in un modo e il form li scrive nell'altro. Senza questa guardia ogni riga
+      // mai toccata risulterebbe "modificata" e il prompt diventerebbe rumore da saltare.
+      const vuoto = v => v === null || v === undefined || v === ''
+      if (vuoto(a) && vuoto(b)) continue
+      cambiati.push(ETICHETTE_CAMPI[k] || k)
+    }
+  }
+  return cambiati
+}
+
+// `scartoProgrammato` esiste perche' «Annulla» fa un `router.push`, e la guardia sull'uscita dalla
+// pagina chiederebbe una SECONDA volta la stessa cosa.
+let scartoProgrammato = false
+
+function chiediScarto(titolo) {
+  if (!editMode.value) return true
+  const cambiati = campiModificati()
+  if (!cambiati.length) return true
+  return window.confirm(
+    titolo + '\n\n' + cambiati.join(', ') +
+    '\n\nPer salvarle usa «Salva Modifiche» in fondo alla pagina.' +
+    '\nSe esci dalla modifica senza salvarle, le perdi.'
+  )
 }
 
 function toggleEdit() {
+  if (editMode.value && !chiediScarto('Ci sono modifiche non salvate:')) return
   editMode.value = !editMode.value
+  snapshotModifiche = editMode.value ? statoScheda() : null
+  scartoProgrammato = false
   saveError.value = ''
   saveSuccess.value = false
 }
 
 function annullaModifiche() {
+  if (!chiediScarto('Stai scartando le modifiche:')) return
+  scartoProgrammato = true
   if (isNuovo.value) {
     router.push('/segreteria')
   } else {
     caricaDatiGiocatore()
     editMode.value = false
+    snapshotModifiche = null
     saveError.value = ''
     saveSuccess.value = false
   }
 }
+
+// Terza porta, ed e' quella da cui il titolare ha perso la data: cambiare pagina (menu, back del
+// telefono) mentre si e' in modifica. «Fine Modifica» e «Annulla» hanno il loro prompt qui sopra;
+// senza questo, uscire dalla pagina butta via il lavoro esattamente allo stesso modo.
+onBeforeRouteLeave(() => {
+  if (scartoProgrammato) {
+    scartoProgrammato = false
+    return true
+  }
+  if (!editMode.value) return true
+  const cambiati = campiModificati()
+  if (!cambiati.length) return true
+  return window.confirm(
+    'Ci sono modifiche non salvate:\n\n' + cambiati.join(', ') +
+    '\n\nPer salvarle usa «Salva Modifiche» in fondo alla pagina.' +
+    '\nUscendo dalla pagina le perdi. Uscire comunque?'
+  )
+})
 
 function selezionaTaglia(t) {
   if (!editMode.value) return
@@ -1011,6 +1123,8 @@ async function salvaDati() {
       const res = await createPersona(payload)
       const newId = res?.data?.id ?? res?.id
       saveSuccess.value = true
+      // Salvato: non c'e' piu' niente da perdere, lo snapshot non deve sopravvivere al salvataggio
+      snapshotModifiche = null
       editMode.value = false
       if (newId) router.push('/segreteria/scheda/' + newId)
     } else {
@@ -1019,6 +1133,7 @@ async function salvaDati() {
         Object.assign(giocatore.value, payload)
       }
       saveSuccess.value = true
+      snapshotModifiche = null
       editMode.value = false
     }
   } catch(e) {
@@ -1270,6 +1385,23 @@ async function salvaDati() {
   padding: 3px 6px;
   display: flex;
   align-items: center;
+  /* min-width: 0 NON e' decoro: un flex-item ha min-width:auto, quindi non si comprime sotto il
+     contenuto minimo. Senza questa riga, su un telefono da 390px la colonna destra e' larga
+     182px, la label ne occupa 140 (min-width proprio) e all'input restano 30px: il testo finisce
+     sopra la riga accanto e il campo e' illeggibile. Misurato con
+     scripts/test/ui_scheda_css.cjs (13 input sotto i 70px a 360px). */
+  min-width: 0;
+}
+
+/* La riga della DATA USCITA ha in piu' il suggerimento sotto il campo: senza wrap l'input e la
+   nota stanno sulla stessa linea e la nota esce dalla riga (misurato: finiva a 710px su 390). */
+.field-row-uscita {
+  align-items: flex-start;
+}
+
+.field-row-uscita .field-val {
+  flex-wrap: wrap;
+  align-items: flex-start;
 }
 
 /* Il suggerimento della data uscita va SOTTO il campo, non in un `title`: su un telefono un
@@ -1277,6 +1409,8 @@ async function salvaDati() {
    un ragazzo da tutti gli elenchi. `flex-basis: 100%` perche' `.field-val` e' un flex row. */
 .field-hint {
   flex: 0 0 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 0.68rem;
   line-height: 1.35;
   color: var(--color-text-muted, #98a1ad);
@@ -1298,6 +1432,9 @@ async function salvaDati() {
 
 .sheet-input {
   width: 100%;
+  /* come .field-val: senza min-width: 0 l'input non scende mai sotto il suo contenuto minimo e
+     sfonda la riga (gli input `type=date` sono i peggiori: non si comprimono da soli) */
+  min-width: 0;
   padding: 2px 4px;
   font-size: 10px;
   color: #000000;
@@ -2129,6 +2266,23 @@ async function salvaDati() {
   .field-label {
     min-width: 90px;
     font-size: 8px;
+  }
+}
+
+/* Sotto i 620px l'anagrafica a DUE colonne non sta: la colonna destra e' larga ~182px, la label
+   ne occupa 140 (`.col-right .field-label { min-width: 140px }`, due classi, e la media query a
+   768px non la raggiunge perche' ne ha una sola) e all'input restano 30px. Misurato a 360px:
+   13 input sotto i 70px, il piu' stretto 15px, e quattro righe uscivano dal bordo destro.
+   `screen and` perche' il foglio di stampa e' un A4 (~794px) e deve restare a due colonne.
+   Verificato con scripts/test/ui_scheda_css.cjs: 4 -> 0 righe rotte e 0 input stretti a
+   360/390/768px. */
+@media screen and (max-width: 620px) {
+  .grid-anagrafica {
+    grid-template-columns: 1fr;
+  }
+
+  .col-anagrafica.col-left {
+    border-right: none;
   }
 }
 </style>
