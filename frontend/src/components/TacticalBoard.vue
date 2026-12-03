@@ -25,7 +25,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['update:elements', 'update:fieldMode'])
+const emit = defineEmits(['update:elements', 'update:fieldMode', 'update:nonRiconosciuti'])
 
 const boardIframe = ref(null)
 const iframeSrc = ref('/lavagna-20250702.html')
@@ -103,6 +103,9 @@ function handleMessage(event) {
       isProcessingUpdate.value = true
       lastSentElements.value = elementsStr
       lastCanvasTs.value = event.data.canvasTs || 0
+      // cosa NON sappiamo dipingere lo sa solo la lavagna: la pagina non si tiene una sua lista di
+      // tipi, che e' il modo in cui due elenchi divergono il giorno che si aggiunge uno strumento
+      emit('update:nonRiconosciuti', Array.isArray(event.data.nonRiconosciuti) ? event.data.nonRiconosciuti : [])
       emit('update:elements', event.data.elements)
 
       nextTick(() => {

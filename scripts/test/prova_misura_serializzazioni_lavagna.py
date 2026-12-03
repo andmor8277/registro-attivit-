@@ -33,6 +33,11 @@ Le quindici mutazioni, e perche' proprio queste:
    q  la penna tolta dalla catena di nascita (createLineElement): le quattro serializzazioni sono scritte
       ma lo strumento non disegna piu' niente
 
+   u  un campo (`points`) tolto dal MODELLO Pydantic `EsercizioElemento`: la lista bianca del payload --
+      quella che il controllo 3 presidia -- resta perfetta, e il campo cade in silenzio in POST e in GET
+   v  la forma che sfugge ai grep: il campo non e' tolto, e' RINOMINATO (`colore` -> `coloreServe`)
+   w  la classe rinominata da un refactoring: il controllo NON deve diventare verde per assenza
+
    r  (deve RESTARE verde) il pulsante della penna tolto dalla palette lasciando i rami: e' la regola
       «si toglie il pulsante, non il tipo», quella per cui `player` e' ancora disegnabile
 
@@ -50,9 +55,11 @@ REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
 MISURA = os.path.join(HERE, 'misura_serializzazioni_lavagna.py')
 REL_HTML = os.path.join('frontend', 'public', 'lavagna-20250702.html')
 REL_VUE = os.path.join('frontend', 'src', 'features', 'allenamenti', 'Allenamenti.vue')
+REL_PYD = os.path.join('backend', 'app', 'routers', 'allenamenti.py')
 
 html0 = open(os.path.join(REPO, REL_HTML), encoding='utf-8').read()
 vue0 = open(os.path.join(REPO, REL_VUE), encoding='utf-8').read()
+pyd0 = open(os.path.join(REPO, REL_PYD), encoding='utf-8').read()
 
 
 def corpo(testo, inizio, fine):
@@ -68,11 +75,16 @@ def sostituisci(testo, vecchio, nuovo, nome, volte=None):
     return testo.replace(vecchio, nuovo)
 
 
-def lancia(html, vue, etichetta):
-    """Esegue la misura su una copia dell'albero con i due sorgenti sostituiti."""
+def lancia(html, vue, etichetta, pyd=None):
+    """Esegue la misura su una copia dell'albero con i sorgenti sostituiti.
+
+    Il modello Pydantic va copiato ANCHE LUI, perche' il controllo 6 legge `backend/app/routers/
+    allenamenti.py`: senza, la copia temporanea non ce l'avrebbe e ogni giro sarebbe rosso per colpa
+    dell'arness (un file che la misura non trova non e' un buchi dell'app, e' un verdetto sull'arnese)
+    """
     d = tempfile.mkdtemp(prefix='lav_neg_')
     try:
-        for rel, txt in ((REL_HTML, html), (REL_VUE, vue)):
+        for rel, txt in ((REL_HTML, html), (REL_VUE, vue), (REL_PYD, pyd0 if pyd is None else pyd)):
             f = os.path.join(d, rel)
             os.makedirs(os.path.dirname(f), exist_ok=True)
             open(f, 'w', encoding='utf-8').write(txt)
@@ -82,6 +94,13 @@ def lancia(html, vue, etichetta):
         return 'BUCHI' in r.stdout, r.stdout
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def corro(k, trio):
+    """Esegue una manomissione dichiarata con due o tre sorgenti (il terzo e' il modello Pydantic)."""
+    if len(trio) == 3:
+        return lancia(trio[0], trio[1], k, trio[2])
+    return lancia(trio[0], trio[1], k)
 
 
 MUTAZIONI = {}
@@ -211,6 +230,26 @@ MUTAZIONI['t loadElement chiama l\'accessore inesistente'] = (
     sostituisci(html0, "line.lineCap('round');line.lineJoin('round');",
                 "line.strokeLineCap('round');line.strokeLineJoin('round');", 't', 1), vue0)
 
+# u) un campo tolto dal MODELLO Pydantic, lasciando intatto il payload. Il controllo 3 resta verde -- la
+#    lista bianca di `saveDataToServer` e' perfetta -- e il campo cade in silenzio in POST e in GET:
+#    e' la quinta serializzazione, e prima di oggi nessun controllo la guardava
+MUTAZIONI['u campo points dal modello Pydantic'] = (
+    html0, vue0,
+    sostituisci(pyd0, "    points: Optional[List] = None\n", "", 'u', 1))
+
+# v) lo stesso difetto con la forma che sfugge ai grep: il campo non e' tolto, e' RINOMINATO. Il payload
+#    continua a mandare `colore`, il modello si aspetta `coloreServe`, e l'elemento arriva a terra senza
+#    colore senza che nessuno dei due lati dica niente
+MUTAZIONI['v campo colore rinominato nel modello'] = (
+    html0, vue0,
+    sostituisci(pyd0, "    colore: Optional[str] = None", "    coloreServe: Optional[str] = None", 'v', 1))
+
+# w) la classe non c'e' piu' (rinominata da un refactoring): il controllo NON deve diventare verde per
+#    assenza. E' la guardia sul controllo stesso -- un filtro che non viene letto non e' un filtro
+MUTAZIONI['w classe EsercizioElemento sparita'] = (
+    html0, vue0,
+    sostituisci(pyd0, "class EsercizioElemento(BaseModel):", "class EsercizioElementoVecchio(BaseModel):", 'w', 1))
+
 # ── le manomissioni che DEVONO restare verdi ────────────────────────────────────────────────────────
 # Perche' un giro "deve restare verde" sta in un negative test: la regola della lavagna e' «si toglie il
 # pulsante, NON il tipo» (il tipo `player` senza pulsante sta in tutte le serializzazioni perche' gli
@@ -232,13 +271,14 @@ print('  pristino                             verde')
 print()
 print(f'=== le {len(MUTAZIONI)} mutazioni (tutte DEVONO essere viste rosse) ===')
 mancanti = []
-for k, (h_, v_) in MUTAZIONI.items():
-    rosso, output = lancia(h_, v_, k)
+for k, trio in MUTAZIONI.items():
+    rosso, output = corro(k, trio)
     print(f'  {"ok    " if rosso else "MANCA "} {k}')
     if not rosso:
         mancanti.append(k)
     for riga in output.splitlines():
         if ('senza ramo' in riga or 'NON diramati' in riga or 'NON nel payload' in riga
+                or 'NON nel modello' in riga or 'quinta serializzazione' in riga
                 or 'legacyTipi' in riga or 'chiavi diverse' in riga or '(atteso ' in riga
                 or 'non invoca MAI' in riga):
             print(f'            {riga.strip()}')
@@ -254,13 +294,14 @@ print(f'  {len(MUTAZIONI) - len(mancanti)}/{len(MUTAZIONI)} mutazioni viste ross
 print()
 print(f'=== le {len(VERDI)} manomissioni legittime (DEVONO restare verdi) ===')
 falsi_allarmi = []
-for k, (h_, v_) in VERDI.items():
-    rosso, output = lancia(h_, v_, k)
+for k, trio in VERDI.items():
+    rosso, output = corro(k, trio)
     print(f'  {"ok    " if not rosso else "GRIDO "} {k}')
     if rosso:
         falsi_allarmi.append(k)
         for riga in output.splitlines():
             if 'senza ramo' in riga or 'NON diramati' in riga or 'NON nel payload' in riga \
+                    or 'NON nel modello' in riga or 'quinta serializzazione' in riga \
                     or 'non invoca MAI' in riga:
                 print(f'            {riga.strip()}')
 

@@ -103,6 +103,14 @@ cases() {
     # il prezzo della scrittura in campo (il prompt non lo poteva avere: il dialog bloccava la pagina da
     # solo): la pressione che spegne il cursore e' lo stesso tap che piazza l'oggetto successivo
     testo-tap-non-bloccato) echo "mutare testo-tap-non-bloccato --dev" ;;
+    # GLI ELEMENTI CHE LA LAVAGNA NON SA DIPINGERE (46 su PROD, misurato 3/12/2026). Sono tre pezzi di
+    # codice distinti e un giro solo non li distinguerebbe: il registro nella lavagna, il suo azzeramento
+    # a ogni carico/Pulisci, e l'avviso nella pagina (che sta in UN CHUNK, quindi serve il --dev)
+    sconosciuto-perso) echo "mutare sconosciuto-perso --dev" ;;
+    sconosciuto-non-azzerato) echo "mutare sconosciuto-non-azzerato --dev" ;;
+    pulisci-non-svuota) echo "mutare pulisci-non-svuota --dev" ;;
+    badge-muto) echo "mutare badge-muto --dev" ;;
+    badge-sempre-acceso) echo "mutare badge-sempre-acceso --dev" ;;
     *) return 1 ;;
   esac
 }
@@ -169,6 +177,44 @@ expected_rossi() {
     testo-tap-non-bloccato) printf '%s\n' "NON piazza un secondo oggetto" \
                                  "il testo digitato alla nascita crea l'elemento" \
                                  "porta la stringa di default" "palette piu' quelli di C4" ;;
+    # IL CODICE DI IERI, congelato: `if(newEl) add(newEl)` e chi non ha un ramo viene buttato via in
+    # silenzio al primo salvataggio. Se questo giro non diventa rosso su QUESTE, le asserzioni nuove non
+    # hanno mai visto il difetto che esistono per impedire
+    sconosciuto-perso) printf '%s\n' "ma RESTA nel payload invece di sparire" \
+                                 "e resta IDENTICO a com'era arrivato" \
+                                 "la card LO DICHIARA con un avviso, non lo nasconde" \
+                                 "l'avviso nomina il tipo che non sappiamo dipingere" \
+                                 "e dice QUANTI sono, non solo che ce ne sono" \
+                                 "e si RIACCENDE se l'elemento ricompare" \
+                                 "il badge torna a nominarlo" \
+                                 "l'elemento che NON sappiamo dipingere arriva a TERRA" \
+                                 "e a terra porta ancora i SUOI valori" \
+                                 "e con lui ci sono anche i 3 canarini" \
+                                 "nessun altro esercizio del giorno si e' preso l'elemento sconosciuto" ;;
+    # il registro non si azzera al carico: cio' che non sapevamo dipingere L'ULTIMA volta resta agganciato
+    # e si ACCUMULA carico dopo carico (2 invece di 1, 6 invece di 5, due copie a terra). Il `clearBtn`
+    # NON e' toccato da questa mutazione, quindi il Pulisci resta verde: e' l'altro giro a misurarlo, e
+    # averli messi qui era una aspettativa sbagliata (misurato: MANCATO ROSSO su entrambi)
+    sconosciuto-non-azzerato) printf '%s\n' "caricando un set SENZA l'elemento sconosciuto sparisce anche dal payload" \
+                                 "e l'avviso della card si SPEGNE" \
+                                 "e si RIACCENDE se l'elemento ricompare" \
+                                 "e con lui ci sono anche i 3 canarini" \
+                                 "l'elemento che NON sappiamo dipingere arriva a TERRA" \
+                                 "nessun altro esercizio del giorno si e' preso l'elemento sconosciuto" ;;
+    # "Cancellare tutto" lascia i tipi invisibili nel registro: campo bianco a schermo, badge acceso e
+    # righe che tornano nel JSONB al prossimo salvataggio
+    pulisci-non-svuota) printf '%s\n' "Pulisci azzera il payload" \
+                                 "e spegne anche l'avviso" ;;
+    # la meta' "lo dice a schermo", staccata dalla meta' "non lo perde": qui la lavagna CONSERVA (e le
+    # asserzioni sotto restano verdi) ma il mister non ha nessun modo per saperlo
+    badge-muto) printf '%s\n' "la card LO DICHIARA con un avviso, non lo nasconde" \
+                                 "l'avviso nomina il tipo che non sappiamo dipingere" \
+                                 "e dice QUANTI sono, non solo che ce ne sono" \
+                                 "il badge torna a nominarlo" ;;
+    # l'opposto, e serve perche' un avviso sempre acceso e' VERDE PER COSTRUZIONE: senza questo giro la
+    # sola asserzione "c'e' un avviso" non distinguerebbe "lo dice" da "lo ripete sempre"
+    badge-sempre-acceso) printf '%s\n' "e l'avviso della card si SPEGNE" \
+                                 "e spegne anche l'avviso" ;;
   esac
 }
 expected_verdi() {
@@ -227,6 +273,41 @@ expected_verdi() {
     testo-tap-non-bloccato) printf '%s\n' "apre l'editor IN CAMPO sul testo" \
                                  "il testo scritto in campo arriva" "quello digitato, non un default" \
                                  "alla nascita l'editor e' APERTO" "a riposo e' chiuso" ;;
+    # qui l'elemento NON viene conservato: cio' che deve restare verde e' tutto cio' che riguarda i tipi
+    # CHE SI SANNO DIPINGERE, piu' le due asserzioni sul "non diventa un nodo" e sul contenitore, che
+    # sono l'altra meta' della toppa e non dipendono dalla conservazione
+    sconosciuto-perso) printf '%s\n' "un tipo sconosciuto NON diventa un nodo sul campo" \
+                                 "un tipo sconosciuto non si porta via gli elementi buoni" \
+                                 "il giorno di prova ha i due esercizi attesi" \
+                                 "l'esercizio su cui ho caricato esiste sul server" \
+                                 "caricando un set SENZA l'elemento sconosciuto sparisce anche dal payload" \
+                                 "Pulisci azzera il payload" ;;
+    # la conservazione in se' funziona: se queste diventassero rosse, il giro starebbe colpendo il
+    # registro e non il suo azzeramento, cioe' starebbe misurando un'altra cosa. I due controlli sul
+    # Pulisci stanno QUI perche' questa mutazione non tocca `clearBtn`
+    sconosciuto-non-azzerato) printf '%s\n' "ma RESTA nel payload invece di sparire" \
+                                 "e resta IDENTICO a com'era arrivato" \
+                                 "un tipo sconosciuto NON diventa un nodo sul campo" \
+                                 "la card LO DICHIARA con un avviso, non lo nasconde" \
+                                 "Pulisci azzera il payload" \
+                                 "e spegne anche l'avviso" ;;
+    # tutto il resto del blocco e' intatto: qui fallisce SOLO lo spegnimento al Pulisci
+    pulisci-non-svuota) printf '%s\n' "ma RESTA nel payload invece di sparire" \
+                                 "e l'avviso della card si SPEGNE" \
+                                 "esiste ed e' cliccabile" \
+                                 "l'elemento che NON sappiamo dipingere arriva a TERRA" ;;
+    # la lavagna conserva DAVVERO: e' la prova che questo giro misura l'avviso e non la conservazione
+    badge-muto) printf '%s\n' "ma RESTA nel payload invece di sparire" \
+                                 "e resta IDENTICO a com'era arrivato" \
+                                 "l'elemento che NON sappiamo dipingere arriva a TERRA" \
+                                 "e a terra porta ancora i SUOI valori" \
+                                 "un tipo sconosciuto NON diventa un nodo sul campo" ;;
+    # l'avviso c'e' e nomina il tipo: a diventare rossa deve essere SOLO la meta' sullo spegnimento
+    badge-sempre-acceso) printf '%s\n' "la card LO DICHIARA con un avviso, non lo nasconde" \
+                                 "l'avviso nomina il tipo che non sappiamo dipingere" \
+                                 "e dice QUANTI sono, non solo che ce ne sono" \
+                                 "ma RESTA nel payload invece di sparire" \
+                                 "il badge torna a nominarlo" ;;
   esac
 }
 
@@ -333,7 +414,7 @@ UNO="${1:-}"
 # I tre giri sulla penna vanno messi ANCHE qui, non solo in `cases`: un giro che esiste ma non sta nella
 # lista di default non lo lancia mai nessuno, ed e' il modo in cui una promessa presidiata smette di
 # esserlo in silenzio (gia' visto con il negative che "copre" un difetto che non esegue mai)
-LISTA="loadelement getelements pdf etichetta whitelist jolly-vuoto rombo jolly-numero legacy-identita legacy-forma penna-tensione penna-carico penna-cap testo-non-applicato testo-senza-gesto testo-tap-non-bloccato"
+LISTA="loadelement getelements pdf etichetta whitelist jolly-vuoto rombo jolly-numero legacy-identita legacy-forma penna-tensione penna-carico penna-cap testo-non-applicato testo-senza-gesto testo-tap-non-bloccato sconosciuto-perso sconosciuto-non-azzerato pulisci-non-svuota badge-muto badge-sempre-acceso"
 [ -n "$UNO" ] && LISTA="$UNO"
 ESITO=0
 
@@ -345,7 +426,11 @@ for caso in $LISTA; do
   ARG=$(cases "$caso") || { echo "  caso sconosciuto: $caso"; ESITO=1; continue; }
   # shellcheck disable=SC2086
   bash "$MUTA" $ARG | sed 's/^/  /'
-  RC_MUTA=$?
+  # PIPESTATUS, non $?': $? dopo una pipeline da' il codice di `sed`, che e' SEMPRE 0. Misurato il
+  # 3/12/2026: la guardia sugli ingrillaggi di `muta_lavagna.sh` aveva detto BLOCCATO (exit 3) e il
+  # giro aveva comunque eseguito 309 asserzioni sul codice PRISTINO, per poi lamentarsi che la
+  # mutazione non si vedeva. Un verdetto preso senza mutazione non parla dell'app: parla dell'arnese
+  RC_MUTA=${PIPESTATUS[0]}
   if [ $RC_MUTA -ne 0 ]; then echo "  BLOCCATO: la mutazione non e' partita ($RC_MUTA): un eventuale verde sarebbe un falso verde"; bash "$MUTA" ripristino >/dev/null; ESITO=1; continue; fi
 
   # la mutazione deve essere PARTITA: hash cambiato, e la stringa del tipo non deve piu' esserci dove

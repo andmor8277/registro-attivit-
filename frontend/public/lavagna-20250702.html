@@ -387,6 +387,36 @@
     return c;
   }
 
+  // GLI ELEMENTI CHE NON SAPPIAMO DIPINGERE NON SI BUTTANO VIA. `doLoadElements` fa
+  // `if(newEl) elementLayer.add(newEl)` e `getElements` serializza solo cio' che sta nel layer: chi
+  // apre un disegno che contiene un tipo non riconosciuto e tocca anche solo una cosa, LO RISCRIVE
+  // senza di lui -- senza una riga in console (il `console.error` scatta solo sulle eccezioni).
+  // Misurato su PROD il 3/12/2026: 46 elementi cosi', lavoro vero di aprile-giugno 2026 sulle
+  // categorie 1/7/8/16 (arrow* 17, tactic-* 13, goal-large/small 9, player-green/white/black 4,
+  // pole-single 2, ball-yellow 1). Stanno qui, FUORI dal layer perche' non sappiamo come disegnarli,
+  // e `getElements` li rimette in coda identici a come sono arrivati: il DB resta quello che era
+  var sconosciuti=[];
+  function copiaNudo(el){
+    var o={},k;
+    for(k in el){if(Object.prototype.hasOwnProperty.call(el,k))o[k]=el[k]}
+    return o;
+  }
+  // Si conserva anche un tipo CHE DOVREBBE ESSERE NOTO ma che fa cadere `loadElement`: in entrambi i
+  // casi il mister ha un pezzo di disegno che a schermo non vede, e perderlo alla prima modifica non
+  // e' una risposta. Il badge della card lo dice in entrambi i casi
+  function serbaSconosciuto(el){
+    if(!el||typeof el.tipo!=='string'||!el.tipo)return;
+    sconosciuti.push(copiaNudo(el));
+  }
+  // E' LA LAVAGNA a sapere cosa sa dipingere, non la pagina: senza questa lista scritta in un punto
+  // solo, Allenamenti.vue dovrebbe tenersi una copia dei tipi -- e due copie divergono il giorno che
+  // si aggiunge uno strumento
+  function tipiNonRiconosciuti(){
+    var out=[];
+    for(var i=0;i<sconosciuti.length;i++)out.push(sconosciuti[i].tipo);
+    return out;
+  }
+
   function getElements(){
     var elements=[];
     for(var i=0;i<elementLayer.children.length;i++){
@@ -497,6 +527,9 @@
         elements.push(el);
       }
     }
+    // in coda, identici a come sono entrati: aprire la pagina non deve poter riscrivere il disegno
+    // senza di loro (vedi la nota su `sconosciuti`)
+    for(var si=0;si<sconosciuti.length;si++)elements.push(copiaNudo(sconosciuti[si]));
     return elements;
   }
 
@@ -515,7 +548,7 @@
           }
         }
       }
-      parent.postMessage({type:'elementsUpdated',elements:getElements(),canvasTs:canvasModifiedAt},'*');
+      parent.postMessage({type:'elementsUpdated',elements:getElements(),canvasTs:canvasModifiedAt,nonRiconosciuti:tipiNonRiconosciuti()},'*');
     }catch(e){}
   }
 
@@ -670,13 +703,18 @@
 
   function doLoadElements(elements){
     elementLayer.children.slice().forEach(function(child){if(child!==transformer){child.destroy()}});
+    // il carico RIPARTE da zero: quello che non sapevamo dipingere l'ultima volta non deve restare
+    // agganciato a un disegno che non lo contiene piu' (il mister che cancella tutto, o che carica un
+    // set senza quell'oggetto, deve vederlo sparire anche dal payload)
+    sconosciuti=[];
     canvasLoadedAt=Date.now();
     if(elements.length>0){
       elements.forEach(function(el){
         try{
           var newEl=loadElement(el);
           if(newEl)elementLayer.add(newEl);
-        }catch(ex){console.error('[Lavagna] Elemento non caricato:', el&&el.tipo, ex)}
+          else serbaSconosciuto(el);
+        }catch(ex){console.error('[Lavagna] Elemento non caricato:', el&&el.tipo, ex);serbaSconosciuto(el)}
       });
       elementLayer.batchDraw();
       canvasModifiedAt=Date.now();
@@ -688,7 +726,7 @@
     if(e.data&&e.data.type==='getElements'){
       try{
         var elements=getElements();
-        parent.postMessage({type:'elementsUpdated',elements:elements,canvasTs:canvasModifiedAt},'*');
+        parent.postMessage({type:'elementsUpdated',elements:elements,canvasTs:canvasModifiedAt,nonRiconosciuti:tipiNonRiconosciuti()},'*');
       }catch(ex){
         console.error('[Lavagna] Errore nel recupero elementi:', ex);
       }
@@ -1445,7 +1483,9 @@ function createBall(x,y){
     if(selected.length){selected.forEach(function(n){n.destroy()});transformer.nodes([]);elementLayer.batchDraw();canvasModifiedAt=Date.now();sendElements()}
   };
   document.getElementById('clearBtn').onclick=function(){
-    if(confirm('Cancellare tutto?')){elementLayer.children.slice().forEach(function(n){if(n!==transformer)n.destroy()});transformer.nodes([]);elementLayer.batchDraw();canvasModifiedAt=Date.now();sendElements()}
+    // "Cancellare tutto" cancella DAVVERO tutto: se gli elementi non dipingibili restassero nel
+    // registro, il mister svuoterebbe il campo e si ritroverebbe i loro tipi nel badge per sempre
+    if(confirm('Cancellare tutto?')){elementLayer.children.slice().forEach(function(n){if(n!==transformer)n.destroy()});transformer.nodes([]);sconosciuti=[];elementLayer.batchDraw();canvasModifiedAt=Date.now();sendElements()}
   };
 
   window.addEventListener('keydown',function(e){

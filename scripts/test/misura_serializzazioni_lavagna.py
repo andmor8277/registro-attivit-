@@ -11,7 +11,7 @@ Il guard-rail vero e' `ui_lavagna.cjs` (148 asserzioni + 6 controlli sul DB), ch
 non puo' stare nella suite. Qui la stessa invariante si rimisura in un secondo, e in piu' si guarda la
 miniatura del catalogo, che nessun test col browser apre.
 
-Tre controlli, perche' sono tre modi diversi di rompere la lavagna:
+Sei controlli, perche' sono sei modi diversi di rompere la lavagna:
   1. PRESENZA -- ogni tipo della palette deve essere nominato da una guardia di ogni catena. Le catene
                   sono CINQUE e non quattro: `getElements` ne ha DUE separate (colore e geometria) e
                   vengono misurate una per una, perche' scriverlo in una sola delle due e' il difetto
@@ -25,6 +25,13 @@ Tre controlli, perche' sono tre modi diversi di rompere la lavagna:
                  NON e' scritto a mano qui: viene da `var el={...}` di getElements e dalle assegnazioni,
                  perche' una lista a mano smette silenziosamente di testare qualcosa appena un campo
                  viene rinominato.
+  4. MAPPA    -- le due copie di `legacyTipi` (lavagna e miniatura) devono essere LA STESSA mappa.
+  5. ACCESSORI-- nessun accessorio Konva inventato (`strokeLineCap`): nel costruttore e' un no-op,
+                 chiamato come metodo fa sparire l'oggetto alla riapertura.
+  6. PYDANTIC -- ogni campo del payload deve essere un campo di `EsercizioElemento`. E' la QUINTA
+                 serializzazione e il controllo 3 non la vede perche' sta dall'altra parte del filo:
+                 il modello ha i campi dichiarati a mano e `tipo: str` senza enum, quindi un campo che
+                 li' non c'e' cade in silenzio SIA in POST (non viene salvato) SIA in GET (non torna).
 
 Non verifica che l'elemento si DISEGNI davvero: quello lo fa `verifica_ui_lavagna.sh` col browser.
 Che questo script sappia diventare rosso lo verifica `prova_misura_serializzazioni_lavagna.py`.
@@ -41,6 +48,9 @@ REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
 ROOT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else REPO
 HTML = os.path.join(ROOT, 'frontend', 'public', 'lavagna-20250702.html')
 VUE = os.path.join(ROOT, 'frontend', 'src', 'features', 'allenamenti', 'Allenamenti.vue')
+# La QUINTA serializzazione sta nel backend: `EsercizioElemento` e' il filtro che il payload attraversa
+# prima di finire nel JSONB, e i suoi campi sono dichiarati a mano
+PYD = os.path.join(ROOT, 'backend', 'app', 'routers', 'allenamenti.py')
 
 # I tipi legacy normalizzati PRIMA dei rami (player-home -> player, arrow -> pass, ...): non sono
 # strumenti della palette e un regex ingenuo li conterebbe come rami "in piu'"
@@ -300,6 +310,65 @@ for nome, testo in (('lavagna', html), ('Allenamenti.vue', vue)):
               f'chiamato come metodo fa volare loadElement)')
     buchi += len(colpiti)
 
+# 6. la QUINTA serializzazione: il modello Pydantic che riceve il payload. Il controllo 3 verifica che
+#    la lavagna e `saveDataToServer` si intendano sui campi; qui si verifica che il SERVER li conosca.
+#    `EsercizioElemento` (backend/app/routers/allenamenti.py) ha i campi dichiarati a uno a uno e
+#    `tipo: str` SENZA enum: un campo che li' non c'e' cade in silenzio SIA in POST (non viene salvato)
+#    SIA in GET (non torna mai indietro), e nessuno dei due lati si lamenta -- la lista bianca del
+#    payload, che e' quella che il controllo 3 presidia, resta perfetta. Misurato il 3/12/2026 sui 46
+#    elementi "invisibili" di PROD: tutte le loro chiavi stanno dentro i 19 campi, quindi la
+#    conservazione scritta quel giorno non perde niente; la coincidenza pero' va MISURATA a ogni campo
+#    nuovo, perche' questo era l'unico filtro che nessuno guardava
+def campi_pydantic(testo):
+    """I campi dichiarati di `class EsercizioElemento(BaseModel)`, o None se la classe non c'e' piu'.
+
+    L'àncora e' `^class EsercizioElemento\\(` e NON un `find('class EsercizioElemento')`: il `find`
+    matcha anche la classe RINOMINATA da un refactoring (`class EsercizioElementoVecchio`), e il
+    controllo 6 continuerebbe a leggere i suoi 19 campi dichiarando tutto a posto. E' il gemello del
+    `startsWith('convoca')` che rendeva invisibile il pulsante spento: un'àncora a prefisso vede cio'
+    che non deve vedere, e il verde arriva nel momento esatto in cui il difetto compare
+    """
+    m = re.search(r'^class EsercizioElemento\(', testo, re.M)
+    if not m:
+        return None
+    j = testo.find('\nclass ', m.start() + 5)
+    blocco = testo[m.start():j if j > 0 else len(testo)]
+    return [x.group(1) for x in re.finditer(r'^ {4}([A-Za-z_]\w*)\s*:', blocco, re.M)]
+
+
+try:
+    pyd_texto = open(PYD, encoding='utf-8').read()
+except OSError as e:
+    pyd_texto = None
+    print(f'\n  modello Pydantic non leggibile ({e})')
+campi_pyd = campi_pydantic(pyd_texto) if pyd_texto is not None else None
 print()
-print(f'  {"0 buchi: le quattro serializzazioni sono allineate alla palette" if not buchi else str(buchi) + " BUCHI da chiudere"}')
+if campi_pyd is None:
+    # NON e' un verde: e' il controllo che non ha guardato niente, e un filtro non misurato e' il posto
+    # dove un campo nuovo sparisce in silenzio. Conta come buco, con il perche' scritto accanto
+    print(f'  modello Pydantic EsercizioElemento NON trovato in {os.path.relpath(PYD, ROOT)}')
+    print(f'    {"":37s} la quinta serializzazione non e\' stata misurata: un campo del payload che li\' non c\'e\'')
+    print(f'    {"":37s} cade in silenzio in POST e in GET, e nessun errore lo dice')
+    buchi += 1
+else:
+    # guardia sulla lettura: una classe svuotata o l'indentazione cambiata darebbero una lista corta, e
+    # "nessun campo mancante" ottenuto su una lista vuota e' un verde per assenza
+    assert len(campi_pyd) >= 15, (
+        f'letti solo {len(campi_pyd)} campi da EsercizioElemento ({", ".join(campi_pyd)}): l\'àncora non '
+        'coincide piu\' con il modello. Meglio morire qui che dire "nessun campo perso" su una lista vuota')
+    pyd_set = set(campi_pyd)
+    persi_pyd = sorted(campi - pyd_set)
+    print(f'  modello Pydantic (quinta serializzazione): {len(campi_pyd)} campi')
+    if persi_pyd:
+        print(f'    {"":37s} nel payload ma NON nel modello: {", ".join(persi_pyd)} '
+              f'(il server li scarta in silenzio: non vengono salvati e non tornano indietro)')
+    # il verso opposto NON e' un buco: un campo che il modello dichiara e la pagina non manda porta solo
+    # il suo default. Nominato perche' e' codice che finge di trasportare qualcosa (`wavy` docet)
+    mai_mandati = sorted(pyd_set - campi)
+    if mai_mandati:
+        print(f'    {"":37s} nel modello ma mai mandati dalla pagina (non e\' un buco): {", ".join(mai_mandati)}')
+    buchi += len(persi_pyd)
+
+print()
+print(f'  {"0 buchi: le serializzazioni sono allineate alla palette e al modello Pydantic" if not buchi else str(buchi) + " BUCHI da chiudere"}')
 sys.exit(1 if buchi else 0)

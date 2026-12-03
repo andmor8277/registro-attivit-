@@ -127,7 +127,7 @@ case "${1:-stato}" in
     # restava sul disco, il browser eseguiva il pristino e tutti e tre i giri hanno detto "MANCATO ROSSO"
     # (misurato 25/11/2026). Il contratto degli altri e' `mutare <modo> <tipo> [--dev]`
     if [ "${TIPO#--}" != "$TIPO" ]; then DEV="$TIPO"; TIPO="ring"; fi
-    case "$MODO" in loadelement|getelements|pdf|etichetta|whitelist|jolly-vuoto|rombo|jolly-numero|legacy-identita|legacy-forma|penna-tensione|penna-carico|penna-cap|testo-non-applicato|testo-senza-gesto|testo-tap-non-bloccato) ;; *) echo "modi: loadelement|getelements|pdf|etichetta|whitelist|jolly-vuoto|rombo|jolly-numero|legacy-identita|legacy-forma|penna-tensione|penna-carico|penna-cap|testo-non-applicato|testo-senza-gesto|testo-tap-non-bloccato"; exit 2 ;; esac
+    case "$MODO" in loadelement|getelements|pdf|etichetta|whitelist|jolly-vuoto|rombo|jolly-numero|legacy-identita|legacy-forma|penna-tensione|penna-carico|penna-cap|testo-non-applicato|testo-senza-gesto|testo-tap-non-bloccato|sconosciuto-perso|sconosciuto-non-azzerato|pulisci-non-svuota|badge-muto|badge-sempre-acceso) ;; *) echo "modi: loadelement|getelements|pdf|etichetta|whitelist|jolly-vuoto|rombo|jolly-numero|legacy-identita|legacy-forma|penna-tensione|penna-carico|penna-cap|testo-non-applicato|testo-senza-gesto|testo-tap-non-bloccato|sconosciuto-perso|sconosciuto-non-azzerato|pulisci-non-svuota|badge-muto|badge-sempre-acceso"; exit 2 ;; esac
     fa_backup
     ORIG=$(h "$F"); ORIG_A=$(h "$A")
     MODO="$MODO" TIPO="$TIPO" F="$F" A="$A" python3 <<'PY'
@@ -334,12 +334,103 @@ elif modo == 'testo-tap-non-bloccato':
     if s.count(vecchio) != 1: print(f"  BLOCCATO: {s.count(vecchio)} occorrenze della guardia in startDraw (atteso 1)"); sys.exit(3)
     scrivi(f, s.replace(vecchio, "    // MUTATO: guardia sul tap che chiude l'editor, tolta"))
     print("  mutata la corsa: il tap che chiude l'editor piazza anche un oggetto")
+
+# ── GLI ELEMENTI CHE LA LAVAGNA NON SA DIPINGERE (3/12/2026) ──
+# 46 elementi su PROD hanno un tipo che nessun ramo sa disegnare. La toppa li conserva nel payload e
+# li dichiara con un avviso sulla card. Sono TRE pezzi di codice distinti, e un giro solo non li
+# distinguerebbe: il registro nella lavagna, il suo azzeramento a ogni carico, e l'avviso nella pagina
+elif modo == 'sconosciuto-perso':
+    # ESATTAMENTE il codice di ieri: `if(newEl) add(newEl)` e chi non ha un ramo viene buttato via in
+    # silenzio. Se questo giro non diventa rosso, le asserzioni "resta nel payload" / "arriva a terra"
+    # non hanno mai visto il difetto che devono impedire
+    s = open(f, encoding='utf-8').read()
+    vecchio = "if(newEl)elementLayer.add(newEl);\n          else serbaSconosciuto(el);"
+    if s.count(vecchio) != 1: print(f"  BLOCCATO: {s.count(vecchio)} occorrenze del ramo di carico (atteso 1): la mutazione non partirebbe"); sys.exit(3)
+    scrivi(f, s.replace(vecchio, "if(newEl)elementLayer.add(newEl); /* MUTATO: chi non ha un ramo viene buttato via */"))
+    print("  mutato doLoadElements: l'elemento senza ramo non viene piu' serbato (il codice di ieri)")
+
+elif modo == 'sconosciuto-non-azzerato':
+    # il carico non riparte da zero: cio' che non sapevamo dipingere L'ULTIMA volta resta agganciato.
+    # Discrimina le due asserzioni sul "carica un set senza" e sul "si spegne", che l'altro giro non tocca
+    s = open(f, encoding='utf-8').read()
+    vecchio = "sconosciuti=[];\n    canvasLoadedAt=Date.now();"
+    if s.count(vecchio) != 1: print(f"  BLOCCATO: {s.count(vecchio)} occorrenze dell'azzeramento in doLoadElements (atteso 1)"); sys.exit(3)
+    scrivi(f, s.replace(vecchio, "// MUTATO: azzera solo il layer, il registro degli invisibili resta\n    canvasLoadedAt=Date.now();"))
+    print("  mutato doLoadElements: il registro degli elementi invisibili non si azzera al carico")
+
+elif modo == 'pulisci-non-svuota':
+    # "Cancellare tutto" lascia i tipi invisibili nel registro: il mister vede una lavagna bianca e il
+    # badge resta acceso sopra un campo vuoto, e al prossimo salvataggio quelli tornano nel JSONB
+    s = open(f, encoding='utf-8').read()
+    vecchio = "transformer.nodes([]);sconosciuti=[];elementLayer.batchDraw()"
+    if s.count(vecchio) != 1: print(f"  BLOCCATO: {s.count(vecchio)} occorrenze del Pulisci (atteso 1)"); sys.exit(3)
+    # ATENZIONE al commento: qui serve un commento A BLOCCO, non `//`. La riga 1488 continua dopo
+    # `elementLayer.batchDraw()` con `;canvasModifiedAt=Date.now();sendElements()}`, e un `//` appeso
+    # alla fine INGOIA il resto della riga: la lavagna non dichiara piu' nulla, la pagina si spegne e
+    # il giro diventa rosso per il motivo SBAGLIATO (misurato al primo run: 40 rossi, "pulsanti 0",
+    # "nessuna risposta: il contratto postMessage non funziona"). Sotto c'e' una guardia che blocca
+    # questa classe di mutazioni prima di spendere Chrome
+    scrivi(f, s.replace(vecchio, "transformer.nodes([]);elementLayer.batchDraw() /* MUTATO: il registro degli invisibili sopravvive al Pulisci */"))
+    print("  mutato Pulisci: gli elementi invisibili gli sopravvivono")
+
+elif modo in ('badge-muto', 'badge-sempre-acceso'):
+    # L'avviso sta nella PAGINA, non nella lavagna: e' un secondo pezzo di codice, e i due versi si
+    # escludono a vicenda. `badge-muto` conserva gli elementi (la lavagna fa il suo lavoro) ma non lo
+    # dice a schermo -- il "plausibile e falso" di questa toppa. `badge-sempre-acceso` e' l'opposto:
+    # un avviso sempre acceso e' verde per costruzione, e senza questo giro nessuno se ne accorgerebbe
+    a_s = open(a, encoding='utf-8').read()
+    vecchio = "if (!lista.length) return ''"
+    if a_s.count(vecchio) != 1: print(f"  BLOCCATO: {a_s.count(vecchio)} occorrenze della guardia dell'avviso in Allenamenti.vue (atteso 1)"); sys.exit(3)
+    nuovo = ("if (true) return ''" if modo == 'badge-muto'
+             else "if (true) return '\u26a0 1 elemento che la lavagna non sa dipingere: tipo-che-non-esiste. Restano salvati, ma non si vedono e non escono nel PDF.'")
+    scrivi(a, a_s.replace(vecchio, nuovo))
+    print(f"  mutato avviso nella card: {'non si vede MAI (la conservazione resta intatta)' if modo == 'badge-muto' else 'sempre acceso, anche con il campo pulito'}")
 PY
     [ $? -ne 0 ] && exit 3
     [ "$(h "$F")" != "$ORIG" ] || [ "$(h "$A")" != "$ORIG_A" ] || {
       echo "  BLOCCATO: nessun file e' cambiato: la mutazione non e' partita. Un eventuale verde sarebbe un falso verde"; exit 1; }
     echo "  lavagna   : $ORIG -> $(h "$F")"
     echo "  allenam.  : $ORIG_A -> $(h "$A")"
+    # ── GUARDIA SULLA MUTAZIONE STESSA, prima di spendere Chrome ────────────────────────────────
+    # Una mutazione puo' sbagliare SENZA dirlo e il giro diventa rosso per il motivo SBAGLIATO, cioe'
+    # non misura piu' niente. Misurato il 3/12/2026 con `pulisci-non-svuota`: un commento `//` appeso
+    # alla fine della riga 1488 si e' mangiato `;canvasModifiedAt=Date.now();sendElements()}`, la
+    # lavagna non ha piu' dichiarato nulla e il run e' affogato in 40 rossi fuori fuoco ("pulsanti
+    # trovati: 0", "nessuna risposta: il contratto postMessage non funziona"). Il controllo e' uno
+    # solo, `node --check` sul JS ESTRAPOLATO, e costa un secondo senza browser.
+    #
+    # Cosa NON fa questa guardia, e perche' non la si rimetta a fare: la prima versione confrontava
+    # anche il CONTEGGIO delle parentesi fra pristino e mutato. Era inutile e rumorosa insieme. Inutile
+    # perche' il `//` non CANCELLA niente: il `}` resta li', come carattere, solo commentato -- quindi
+    # nessun contatore lo vede, e chi gridava lo faceva per il motivo sbagliato (i giri che tolgono
+    # `sconosciuti=[];` fanno sparire due quadre INSIEME, e quelli bloccava). Regola: un controllo che
+    # non si muove davanti al difetto che dichiara di vedere non e' un controllo, e se oltre a dormire
+    # ogni tanto grida e' rumore -- e il rumore e' il posto dove un buco vero si nasconde
+    rm -f /tmp/opencode/_lavagna_da_controllare.js
+    python3 - "$BK" "$F" <<'PY'
+import re, sys
+pristino, mutato = sys.argv[1], sys.argv[2]
+p = open(pristino, encoding='utf-8').read()
+m = open(mutato, encoding='utf-8').read()
+if p == m:
+    sys.exit(0)          # la lavagna non e' toccata da questa mutazione: niente da controllare
+corpi = '\n;\n'.join(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", m, re.S))
+# Guardia sull'estrazione: `node --check` su un file vuoto o mezzo e' un verde per assenza, che e' il
+# modo peggiore di fallire (stessa ragione di `codice_puro()` in misura_serializzazioni_lavagna.py)
+assert len(corpi) > 0.5 * len(m), (
+    f'estratti solo {len(corpi)} byte di JS su {len(m)} del file: un <script> non chiuso o un apice fuori '
+    'da una stringa hanno tagliato l\'estrazione. Il node --check sarebbe verde senza guardare niente')
+open('/tmp/opencode/_lavagna_da_controllare.js', 'w', encoding='utf-8').write(corpi)
+print(f"  JS estratto per il controllo: {len(corpi)} byte su {len(m)} del file")
+PY
+    [ $? -eq 0 ] || exit 3
+    if [ -f /tmp/opencode/_lavagna_da_controllare.js ]; then
+      node --check /tmp/opencode/_lavagna_da_controllare.js || {
+        echo "  BLOCCATO: il JS della lavagna MUTATA non compila (estrapolato dai <script> inline): la pagina";
+        echo "     non si aprirebbe nemmeno, e i rossi del giro sarebbero dell'arnese, non del prodotto.";
+        echo "     quasi sempre e' un commento \`//\` appeso a una riga minificata: usare un commento a blocco"; exit 3; }
+      echo "  il JS mutato compila (node --check)"
+    fi
     if [ "$DEV" = "--dev" ]; then
       local_c=$(cont); [ -n "$local_c" ] || { echo "  BLOCCATO: nessun container frontend su DEV"; exit 1; }
       cat "$F" | $SSH "cat > /tmp/_lavagna_mutato.html"
@@ -377,6 +468,54 @@ PY
         $SSH "docker cp /tmp/_Allenamenti_mutato.js $local_c:$CH"
         echo "  chunk       : $(chunk_hash "$CH")  (pristino $(h "$BKC"): devono essere DIVERSI)"
         [ "$(chunk_hash "$CH")" != "$(h "$BKC")" ] || { echo "  BLOCCATO: il chunk nel container e' ancora il pristino"; exit 1; }
+      elif [ "$MODO" = "badge-muto" ] || [ "$MODO" = "badge-sempre-acceso" ]; then
+        # Stessa ragione del ramo `whitelist`, stessa classe di falso verde: l'avviso sta in
+        # Allenamenti.vue, che il browser NON legge -- esegue il chunk compilato. Mutare solo il .vue
+        # darebbe un giro verde perche' il browser sta eseguendo il codice pristino
+        [ -n "${CH:-}" ] || CH=$(trova_chunk || true)
+        [ -n "$CH" ] || { echo "  BLOCCATO: non trovo il chunk di Allenamenti nel container"; exit 1; }
+        [ -f "$BKC" ] || { echo "  BLOCCATO: nessun backup del chunk: non muto un file che non posso ripristinare"; exit 1; }
+        MODO_BADGE="$MODO" python3 - "$BKC" /tmp/opencode/_Allenamenti_badge.js <<'PY'
+import os, re, sys, json
+src, dst = sys.argv[1], sys.argv[2]
+modo = os.environ['MODO_BADGE']
+s = open(src, encoding='utf-8').read()
+# L'avviso e' l'unica funzione del chunk che legge un array e esce con la stringa vuota subito dopo il
+# `|| []`. L'identificatore minificato (`lista` -> `e`, `t`, ...) NON va scritto a mano: si cattura, e
+# un'àncora letterale sarebbe morta al rebuild successivo senza dire niente (gia' pagato tre volte)
+pat = re.compile(r"\|\|\s*\[\s*\]\s*;\s*if\s*\(\s*!\s*([\w$]+)\.length\s*\)\s*return\s*(?:\"\"|'')")
+m = list(pat.finditer(s))
+if len(m) != 1:
+    print(f"  BLOCCATO: {len(m)} occorrenze della guardia dell'avviso nel chunk (atteso 1): l'àncora non coincide piu' con il minificato")
+    sys.exit(3)
+nome = m[0].group(1)
+if modo == 'badge-muto':
+    # `!0` e' vero: la funzione esce sempre con la stringa vuota, quindi il `v-if` non lo dipinge mai.
+    # La CONSERVAZIONE nella lavagna non e' toccata: questo giro misura solo la meta' "lo dice a schermo"
+    rimp = f"||[];if(!0)return\"\""
+else:
+    # un avviso sempre acceso e' verde per costruzione: senza questo giro nessuno se ne accorgerebbe.
+    # Il testo nomina il tipo e dice "1", cosi' a diventare rossa e' SOLO l'asserzione sul "si spegne"
+    fisso = ('\u26a0 1 elemento che la lavagna non sa dipingere: tipo-che-non-esiste. '
+             'Restano salvati, ma non si vedono e non escono nel PDF.')
+    rimp = "||[];if(!0)return" + json.dumps(fisso, ensure_ascii=False)
+nuovo, k = pat.subn(rimp, s, count=1)
+if k != 1 or nuovo == s:
+    print("  BLOCCATO: la sostituzione dell'avviso non e' partita nel chunk"); sys.exit(3)
+open(dst, 'w', encoding='utf-8').write(nuovo)
+print(f"  chunk mutato (identificatore {nome}): l'avviso " +
+      ("non si vede MAI, la conservazione resta intatta" if modo == 'badge-muto' else "e' sempre acceso, anche col campo pulito"))
+PY
+        [ $? -eq 0 ] || { echo "  BLOCCATO: la mutazione del chunk non e' partita"; exit 3; }
+        # E il chunk mutato va MESSO NEL CONTAINER, non solo scritto su disco. Il primo giro di questi
+        # due li ho visti verdi 309/0 con la mutazione "applicata": il file stava in /tmp/opencode e il
+        # browser eseguiva il pristino -- stesso falso verde che `whitelist` aveva gia' pagato, e la
+        # ragione per cui l'hash del chunk dentro il container va ASSERTO, non stampato
+        cat /tmp/opencode/_Allenamenti_badge.js | $SSH "cat > /tmp/_Allenamenti_badge.js"
+        $SSH "docker cp /tmp/_Allenamenti_badge.js $local_c:$CH"
+        echo "  chunk       : $(chunk_hash "$CH")  (pristino $(h "$BKC"): devono essere DIVERSI)"
+        [ "$(chunk_hash "$CH")" != "$(h "$BKC")" ] || {
+          echo "  BLOCCATO: il chunk nel container e' ancora il pristino: il browser eseguirebbe il codice buono"; exit 1; }
       fi
     fi
     ;;

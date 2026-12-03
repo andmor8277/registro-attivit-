@@ -1127,6 +1127,30 @@ function analizzaStatica() {
     await sleep(800)
     return await leggiElementi()
   }
+  // Contare i NODI Konva, non gli elementi del payload: dopo la toppa del 3/12/2026 un tipo sconosciuto
+  // compare NEL PAYLOAD (perche' va conservato) ma NON deve diventare un nodo disegnato. Confondere i
+  // due significherebbe avere un'asserzione che dice il falso esattamente sul pezzo nuovo
+  async function contaNodi(tipo) {
+    // `w.Konva` PUO' LANCIARE: se l'iframe non ha ancora eseguito lo script (o e' su una pagina di
+    // errore) la lettura della proprieta' e' cross-origin e da' SecurityError. Un helper che lancia si
+    // porta via TUTTE le asserzioni ancora da eseguire -- e' gia' successo (misurato 3/12/2026: il run
+    // e' morto a F con 213 verdi e il log sembrava un difetto della lavagna). Qui si nomina il fatto
+    // vero: -2 = la cornice non e' leggibile, che e' un numero diverso da "zero nodi"
+    return await inIframe(`let K; try { K = w.Konva } catch (e) { return -2 }
+      if (!K || !K.stages || !K.stages.length) return -1;
+      let n = 0;
+      K.stages[0].find('*').forEach(function (x) { if (x.getAttr && x.getAttr('dataElement') === '${tipo}') n++; });
+      return n;`)
+  }
+  // Il badge sta nella CARD (documento padre), non nell'iframe: leggerlo dal DOM -- non dal postMessage
+  // -- e' cio' che prova che viene DIPINTO, che e' la stessa regola gia' scritta per i pulsanti
+  async function badgeNonRiconosciuti() {
+    return await evalJS(`(function(){
+      const c = [...document.querySelectorAll('.esercizio-card')].find(x => x.classList.contains('active'));
+      const b = c ? c.querySelector('.board-avviso') : null;
+      return b ? b.textContent.trim() : null;
+    })()`)
+  }
   // 1) CARICAMENTO DIMOSTRATIVO. Se il conteggio non diventa ESATTAMENTE questo, il loadElements non e'
   //    partito e ogni confronto sotto sarebbe verde per inerzia (e' esattamente il falso verde che
   //    questo test ha gia' avuto: la riga 640 rifiutava i caricamenti e 23==23 era "ok")
@@ -1148,15 +1172,7 @@ function analizzaStatica() {
   ck('nessun tipo si perde nel caricamento sintetico (loadElement di nuovo)', persiSintetici.length, 0)
   if (persiSintetici.length) console.log('       tipi che NON sopravvivono: ' + diffTipo(tAttesi, tCaricati))
 
-  // 3) un tipo sconosciuto NON deve aggiungersi e soprattutto NON deve portarsi via quelli buoni: e'
-  //    il comportamento che protegge chi ha in DB un tipo vecchio o scritto male
-  const buoni = (ricaricati || []).slice(0, 3)
-  ckVero('ci sono 3 elementi buoni da usare come canarino', buoni.length === 3, `${buoni.length}`)
-  const conGuasto = await caricaEridividi(buoni.concat([{ tipo: 'tipo-che-non-esiste', x: 50, y: 50, colore: '#ff0000' }]))
-  ck('un tipo sconosciuto non si aggiunge', (conGuasto || []).filter(e => e.tipo === 'tipo-che-non-esiste').length, 0)
-  ck('un tipo sconosciuto non si porta via gli elementi buoni', (conGuasto || []).length, 3)
-
-  // 3b) IL VERSO OPPOSTO, ed e' quello che serve ai 132 elementi salvati con i tipi di una versione
+  // 3) IL VERSO OPPOSTO, ed e' quello che serve ai 132 elementi salvati con i tipi di una versione
   //     vecchia della lavagna (misurato su PROD 25/11/2026: player-red 51, disk-orange 25, player-blue 19,
   //     player-yellow 19, disk-yellow 18). Sopra si asserisce che un tipo SCOMOSCIUTO cada; qui si asserisce
   //     che un tipo CONOSCIUTO dalla mappa `legacyTipi` NON cada: prima di quella mappa questi due oggetti
@@ -1165,7 +1181,12 @@ function analizzaStatica() {
   //     basta: player-red deve diventare il Cerchio di un giocatore e disk-orange l'Ellipse di un disco,
   //     non un contorno a caso. Ultima cosa, la piu' costosa se sbagliata: il tipo serializzato resta
   //     QUELLO SALVATO, cosi' nessun salvataggio riscrive il DB al primo apertura della pagina
-  const canarini = (conGuasto || []).slice(0, 3)
+  // I canarini si prendono da `ricaricati`, NON da `conGuasto`: questo blocco e' stato messo PRIMA di
+  // quello degli elementi invisibili (perche' quello sporca `canvasModifiedAt` e il guardiano, da li' in
+  // poi, rifiuta ogni carico), e `conGuasto` a questo punto non esiste ancora -- `Cannot access
+  // 'conGuasto' before initialization`, misurato al run del 3/12/2026. Sono gli STESSI tre oggetti:
+  // `buoni` era `ricaricati.slice(0,3)` e `conGuasto` era `buoni` piu' l'elemento sconosciuto in coda
+  const canarini = (ricaricati || []).slice(0, 3)
   ckVero('c\'e\' ancora un canarino buono su cui misurare i legacy', canarini.length === 3, `${canarini.length}`)
   const LEG = [
     { tipo: 'player-red', x: 20, y: 30, rotazione: 0, colore: '#ef4444', size: 44, scaleX: 1, scaleY: 1 },
@@ -1208,7 +1229,120 @@ function analizzaStatica() {
     nodiLegacy && nodiLegacy['disk-orange']
       ? (/Ellipse/.test(nodiLegacy['disk-orange'].figli) && !/Circle/.test(nodiLegacy['disk-orange'].figli)) : false, true)
 
-  // 4) IL GUARDIANO (riga 640): con modifiche locali pendenti la lavagna DEVE rifiutare il carico.
+  // 4) UN TIPO SCONOSCIUTO: tre affermazioni DIVERSE, perche' sono tre modi diversi di rompere il
+  //    disegno di un mister. (a) non deve diventare un nodo disegnato -- un tipo che non sappiamo
+  //    dipingere non deve apparire come un contorno a caso; (b) non deve portarsi via quelli buoni;
+  //    (c) DEVE RESTARE nel documento. La (c) e' quella costosa: `doLoadElements` fa
+  //    `if(newEl) add(newEl)` e `getElements` serializza solo cio' che sta nel layer, quindi il primo
+  //    che tocca un disegno con dentro un tipo non riconosciuto LO PERDE per sempre, senza una riga in
+  //    console. Misurato su PROD il 3/12/2026: 46 elementi cosi' (arrow* 17, tactic-* 13,
+  //    goal-large/small 9, player-green/white/black 4, pole-single 2, ball-yellow 1), lavoro vero di
+  //    aprile-giugno 2026 sulle categorie 1/7/8/16. Prima della toppa le asserzioni "resta" e "il badge"
+  //    erano ROSSE: e' cosi' che si sa che misurano
+  const buoni = (ricaricati || []).slice(0, 3)
+  ckVero('ci sono 3 elementi buoni da usare come canarino', buoni.length === 3, `${buoni.length}`)
+  const SCONOSCIUTO = { tipo: 'tipo-che-non-esiste', x: 50, y: 50, colore: '#ff0000', size: 1 }
+  const conGuasto = await caricaEridividi(buoni.concat([SCONOSCIUTO]))
+  // la lettura la si fa UNA volta e la premessa va asserita accanto al verdetto: "0 nodi" ottenuto da
+  // una cornice non leggibile e' un verde per assenza, e -2 (SecurityError) o -1 (nessuno stage) sono
+  // due numeri diversi da zero, ma direbbero lo stesso "non c'e'" senza misurare niente
+  const nodiSconosciuto = await contaNodi('tipo-che-non-esiste')
+  ckVero('la cornice della lavagna e\' leggibile (senza questa premessa "0 nodi" non misura niente)',
+    nodiSconosciuto >= 0, `contaNodi ha risposto ${nodiSconosciuto}`)
+  ck('un tipo sconosciuto NON diventa un nodo sul campo', nodiSconosciuto, 0)
+  ck('un tipo sconosciuto non si porta via gli elementi buoni',
+    (conGuasto || []).filter(e => e.tipo !== 'tipo-che-non-esiste').length, 3)
+  const serbato = (conGuasto || []).filter(e => e.tipo === 'tipo-che-non-esiste')
+  ck('ma RESTA nel payload invece di sparire', serbato.length, 1)
+  ck('e resta IDENTICO a com\'era arrivato (aprire la pagina non riscrive il DB)',
+    JSON.stringify(serbato[0] || null), JSON.stringify(SCONOSCIUTO))
+  // Il badge si legge dal DOM della CARD, non dal postMessage: "la lavagna lo sa" non basta, deve
+  // comparire a schermo. E il testo deve nominare il tipo e dire QUANTI, perche' un pallino ambra
+  // senza parole non dice al mister cosa manca
+  const avviso = await badgeNonRiconosciuti()
+  ckVero('la card LO DICHIARA con un avviso, non lo nasconde', !!avviso, 'nessun .board-avviso nella card attiva')
+  ck('l\'avviso nomina il tipo che non sappiamo dipingere',
+    avviso && avviso.indexOf('tipo-che-non-esiste') >= 0 ? 1 : 0, 1)
+  ck('e dice QUANTI sono, non solo che ce ne sono',
+    avviso && /(^|\D)1(\D|$)/.test(avviso) ? 1 : 0, 1)
+
+  // 4c) IL BADGE DEVE ANCHE SPEGNERSI E RIACCENDERSI. Viene PRIMA del salvataggio, perche' dopo il
+  //     click del cono il guardiano (riga ~700: `if(canvasModifiedAt>canvasLoadedAt)return`) RIFIUTA
+  //     ogni loadElements successivo: un carico tentato dopo una modifica non e' un carico, e le due
+  //     asserzioni sotto sarebbero rosse per colpa del test. Scritto dopo, sarebbe un falso rosso
+  const senzaGuasto = await caricaEridividi(buoni)
+  ck('caricando un set SENZA l\'elemento sconosciuto sparisce anche dal payload',
+    (senzaGuasto || []).filter(e => e.tipo === 'tipo-che-non-esiste').length, 0)
+  ck('e l\'avviso della card si SPEGNE', await badgeNonRiconosciuti(), null)
+  const diNuovo = await caricaEridividi(buoni.concat([SCONOSCIUTO]))
+  ck('e si RIACCENDE se l\'elemento ricompare (non e\' un\'etichetta scritta una volta sola)',
+    (diNuovo || []).filter(e => e.tipo === 'tipo-che-non-esiste').length, 1)
+  ck('il badge torna a nominarlo',
+    (await badgeNonRiconosciuti() || '').indexOf('tipo-che-non-esiste') >= 0 ? 1 : 0, 1)
+
+  // 4b) SOPRAVVIVENZA AL SALVATAGGIO. Il payload letto sopra viene dalla lavagna in memoria: non prova
+  //     che arrivi a terra. Qui si modifica DAVVERO (un click con uno strumento: il gesto del mister,
+  //     non un postMessage), si lascia partire il debounce da 800 ms e si rilegge dal server con
+  //     `leggiDalServer()`, la STESSA lettura della PARTE D -- due letture del server scritte separate
+  //     sono due verita' che divergono. L'IDENTITA' dell'esercizio e' `ordine`, non `data-ex-id`:
+  //     quest'ultimo e' un id LOCALE della card (`1796296998815_26`), il payload al server manda
+  //     `ordine` e il server conia id suoi a ogni salvataggio. Il titolo non si puo' usare perche' il
+  //     wrapper asserisce che il giorno di prova non ha esercizi con un titolo
+  const cardF = await cardAttiva()
+  ckVero('la card attiva e\' quella su cui stiamo caricando (altrimenti la lettura sotto e\' di un\'altra)',
+    !!cardF && !!cardF.id, JSON.stringify(cardF))
+  if (!await premiStrumento('Cono')) ckVero('Cono e\' cliccabile', false, 'pulsante non trovato')
+  const pS = await puntoCampo(0.18, 0.18)
+  if (!pS) ckVero('il campo e\' cliccabile', false, 'canvasWrap senza misura')
+  else await clickReale(pS.x, pS.y)
+  await premiStrumento('Seleziona')
+  let esF = null, quantiF = -1
+  for (let i = 0; i < 25; i++) {
+    await sleep(400)
+    const servF = await leggiDalServer()
+    const listaF = (servF && servF.esercizi) || []
+    quantiF = listaF.length
+    esF = listaF.find(e => Number(e.ordine) === 2) || null
+    if (esF && Array.isArray(esF.elementi) && esF.elementi.length >= 5) break
+  }
+  ck('il giorno di prova ha i due esercizi attesi (altrimenti "ordine 2" non e\' il nostro)', quantiF, 2)
+  ckVero('l\'esercizio su cui ho caricato esiste sul server', !!esF, 'nessun esercizio con ordine 2')
+  const elTerra = (esF && Array.isArray(esF.elementi)) ? esF.elementi : []
+  ck('l\'elemento che NON sappiamo dipingere arriva a TERRA (non e\' perso)',
+    elTerra.filter(e => e.tipo === 'tipo-che-non-esiste').length, 1)
+  ck('e con lui ci sono anche i 3 canarini + il cono appena piazzato', elTerra.length, 5)
+  // Il modello Pydantic `EsercizioElemento` (19 campi) e la lista bianca di `saveDataToServer` sono
+  // due FILTRI: un valore che non passa da li' arriva a terra `null` e nessuno se ne accorge. Misurato
+  // su PROD: tutti i 46 elementi sconosciuti usano solo campi dentro i 19, quindi la toppa non perde
+  // nulla -- ma qui si misura, non si assume
+  const serbatoTerra = elTerra.filter(e => e.tipo === 'tipo-che-non-esiste')[0] || null
+  ck('e a terra porta ancora i SUOI valori (nessun campo azzerato dai due filtri del salvataggio)',
+    JSON.stringify(serbatoTerra && { x: serbatoTerra.x, y: serbatoTerra.y, colore: serbatoTerra.colore, size: serbatoTerra.size }),
+    JSON.stringify({ x: 50, y: 50, colore: '#ff0000', size: 1 }))
+  const giornoF = await leggiDalServer()
+  ck('nessun altro esercizio del giorno si e\' preso l\'elemento sconosciuto (lo cerca nel giorno intero)',
+    ((giornoF && giornoF.esercizi) || [])
+      .reduce((s, e) => s + ((e.elementi || []).filter(x => x.tipo === 'tipo-che-non-esiste').length), 0), 1)
+
+  // 4d) "PULISCI" SVUOTA DAVVERO TUTTO, anche cio' che non si vede. Se il registro degli invisibili
+  //     sopravvivesse al Pulisci, il mister azzererebbe il campo, vedrebbe una lavagna bianca e si
+  //     ritroverebbe quei tipi nel payload e nel prossimo salvataggio, con il badge acceso sopra un
+  //     campo vuoto. STA QUI, in fondo, perche' azzera la lavagna e sporca `canvasModifiedAt`: dopo di
+  //     esso il guardiano rifiuta ogni `loadElements` su questa card, e metterlo prima avrebbe reso
+  //     rossi i nove controlli sui tipi legacy (misurato al primo run: '0' atteso '5')
+  const primaDiPulire = await caricaEridividi(buoni.concat([SCONOSCIUTO]))
+  ckVero('c\'e\' un elemento non dipingibile nel disegno prima di premere Pulisci (altrimenti sotto non si misura niente)',
+    (primaDiPulire || []).filter(e => e.tipo === 'tipo-che-non-esiste').length, 1)
+  const pul = await puntoNellIframe('#clearBtn')
+  ckVero('Pulisci esiste ed e\' cliccabile (con un elemento non dipingibile nel disegno)', !!pul, '#clearBtn non trovato o senza misura')
+  if (pul) await clickReale(pul.x, pul.y)
+  await sleep(900)
+  const dopoPul = await leggiElementi()
+  ck('Pulisci azzera il payload', (dopoPul || []).length, 0)
+  ck('e spegne anche l\'avviso: il registro degli invisibili non gli e\' sopravvissuto',
+    await badgeNonRiconosciuti(), null)
+
+  // 5) IL GUARDIANO (riga 640): con modifiche locali pendenti la lavagna DEVE rifiutare il carico.
   //    E' cio' che impedisce al wrapper di cancellare quello che il mister ha appena disegnato; se
   //    qualcuno lo toglie "perche' non serve", qui si vede.
   //    La modifica si crea col gesto del mister: pulsante della palette + click sul campo, perche' e'

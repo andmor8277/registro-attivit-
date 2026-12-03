@@ -169,12 +169,17 @@
             </div>
 
             <div class="board-area" ref="boardArea">
+              <!-- gli elementi che la lavagna non sa dipingere restano nel disegno (non si perdono al
+                   primo salvataggio) ma a schermo non ci sono e nel PDF nemmeno: senza questa riga il
+                   mister vede un campo pulito e crede di avere un campo pulito -->
+              <div v-if="avvisoNonRiconosciuti(idx)" class="board-avviso">{{ avvisoNonRiconosciuti(idx) }}</div>
               <TacticalBoard
                 :ref="(el) => { if (el) tacticalBoardRefs[idx] = el }"
                 :elements="ex.elementi"
                 :field-mode="ex.campo_con_righe === 'blank' ? 'blank' : (ex.campo_con_righe === 'half' ? 'half' : 'full')"
                 @update:elements="(newElements) => updateElementi(ex, newElements)"
                 @update:field-mode="handleFieldModeChange(ex, $event)"
+                @update:non-riconosciuti="(tipi) => setNonRiconosciuti(idx, tipi)"
               />
             </div>
           </div>
@@ -1588,6 +1593,31 @@ function updateElementi(ex, newElements) {
   debouncedSave()
 }
 
+// GLI ELEMENTI CHE LA LAVAGNA NON SA DIPINGERE. Restano nel disegno (la lavagna li conserva e li
+// rimanda identici: senza quello, il primo salvataggio dopo l'apertura li cancellava) ma a schermo
+// non ci sono e nel PDF nemmeno. Qui si dichiara QUANTI E QUALI, perche' "campo pulito" e "campo con
+// dentro qualcosa che non si vede" a schermo sono la stessa immagine. La lista la dice la lavagna:
+// la pagina non si tiene un proprio elenco di tipi, che e' il modo in cui due elenchi divergono il
+// giorno che si aggiunge uno strumento. Non finisce nel payload: e' una fotografia della UI
+const nonRiconosciutiPerIndice = ref({})
+function setNonRiconosciuti(idx, tipi) {
+  const lista = (Array.isArray(tipi) ? tipi : []).filter(t => typeof t === 'string' && t)
+  if (lista.length === 0) {
+    delete nonRiconosciutiPerIndice.value[idx]
+    return
+  }
+  nonRiconosciutiPerIndice.value[idx] = lista
+}
+function avvisoNonRiconosciuti(idx) {
+  const lista = nonRiconosciutiPerIndice.value[idx] || []
+  if (!lista.length) return ''
+  const nomi = [...new Set(lista)]
+  const resto = nomi.length > 3 ? ` +${nomi.length - 3}` : ''
+  const unita = lista.length === 1 ? 'elemento' : 'elementi'
+  return `⚠ ${lista.length} ${unita} che la lavagna non sa dipingere: ${nomi.slice(0, 3).join(', ')}${resto}. ` +
+    'Restano salvati, ma non si vedono e non escono nel PDF.'
+}
+
 function handleFieldModeChange(ex, mode) {
   const idx = esercizi.value.findIndex(e => e.id === ex.id)
   if (idx !== -1) {
@@ -2199,6 +2229,20 @@ onUnmounted(() => {
   width: 100%;
   max-width: 100%;
   padding: 0;
+}
+
+/* Gli elementi che la lavagna non sa dipingere: ambra, non rosso. Non e' un errore da correggere
+   subito, e' un pezzo di disegno che c'e' ma non si vede -- in rosso suonerebbe "dati persi" e
+   spingerebbe a premere Pulisci, che e' esattamente cio' che li perde davvero */
+.board-avviso {
+  margin: 0 0 6px;
+  padding: 6px 10px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid #f59e0b;
+  border-radius: 8px;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .no-esercizi { text-align: center; padding: 2rem; color: var(--color-text-muted); }
