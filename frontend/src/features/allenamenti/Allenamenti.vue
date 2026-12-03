@@ -1142,16 +1142,43 @@ function drawElementsCanvas(ctx, elementi, rect, baseScale, sizeBoost = 1) {
       ctx.strokeRect(-75, -50, 150, 100)
       ctx.setLineDash([])
       ctx.restore()
-    } else if (tipo === 'free' && Array.isArray(el.points) && el.points.length > 1) {
-      // Tratto libero legacy (punti {x, y} in %)
-      ctx.save()
-      ctx.strokeStyle = color
-      ctx.lineWidth = Math.max(1, (el.w || 2) * 0.7)
-      ctx.beginPath()
-      ctx.moveTo(toX(el.points[0].x || 0), toY(el.points[0].y || 0))
-      el.points.forEach(p => ctx.lineTo(toX(p.x || 0), toY(p.y || 0)))
-      ctx.stroke()
-      ctx.restore()
+    } else if (tipo === 'free') {
+      // Tratto a mano libera. I punti arrivano PIATTI [x,y,...] in %, come `line`: e' cosi' che li
+      // serializza getElements nella lavagna. Il ramo che c'era qui prima leggeva punti {x,y} e li
+      // chiamava "legacy": forma che NON esiste in nessun esercizio, misurato il 2026-12-03 su DEV e
+      // PROD (`jsonb_typeof` su ogni elemento di allenamenti.esercizi: zero righe di tipo `free`, zero
+      // righe con `points` di oggetti). La si tollera comunque appiattendola, perche' "non conosco la
+      // forma e quindi non la dipingo" e' esattamente il modo in cui un disegno sparisce in silenzio
+      let pts = Array.isArray(el.points) ? el.points.slice()
+        : (el.x1 != null && el.x2 != null && el.y1 != null && el.y2 != null)
+          ? [el.x1, el.y1, el.x2, el.y2]
+          : null
+      if (pts && pts.length && typeof pts[0] === 'object') {
+        const flat = []
+        pts.forEach(p => { flat.push(p && p.x != null ? p.x : 0, p && p.y != null ? p.y : 0) })
+        pts = flat
+      }
+      if (pts && pts.length >= 4) {
+        ctx.save()
+        ctx.strokeStyle = color
+        ctx.lineCap = 'round'
+        ctx.lineJoin = 'round'
+        // 2.5 = FREE_W della lavagna (frontend/public/lavagna-20250702.html), perche' la miniatura e il
+        // PDF devono riportare lo SPESSORE che il mister ha visto, non uno inventato qui
+        ctx.lineWidth = Math.max(1.5, 2.5 * sb)
+        ctx.beginPath()
+        ctx.moveTo(toX(pts[0]), toY(pts[1]))
+        // la lavagna addolcisce gli stessi segmenti con Konva tension 0.4: qui si passa per i punti
+        // medi, che e' l'equivalente in canvas 2D. Disegnarli diritti avrebbe dato campo e miniatura di
+        // due oggetti diversi (la lezione del rombo che in miniatura era un quadrato)
+        for (let i = 2; i < pts.length - 2; i += 2) {
+          const mx = (pts[i] + pts[i + 2]) / 2, my = (pts[i + 1] + pts[i + 3]) / 2
+          ctx.quadraticCurveTo(toX(pts[i]), toY(pts[i + 1]), toX(mx), toY(my))
+        }
+        ctx.lineTo(toX(pts[pts.length - 2]), toY(pts[pts.length - 1]))
+        ctx.stroke()
+        ctx.restore()
+      }
     } else if (tipo === 'coord') {
       ctx.save()
       ctx.translate(ex_, ey)

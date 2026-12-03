@@ -3,29 +3,40 @@
 
 Perche' esiste. Un negative che non cambia l'output non ha testato niente: la misura della lavagna dice
 "0 buchi" e se nessuno la guasta mai quella frase e' solo un'opinione. Qui i sorgenti della lavagna
-vengono rotti in undici modi che DEVONO essere visti, piu' il pristino che deve restare verde.
+vengono rotti in quindici modi che DEVONO essere visti, piu' il pristino che deve restare verde, piu'
+UNA manomissione legittima che verde lo deve RESTARE (vedi `VERDI` in fondo).
 
 Ogni mutazione e' verificata all'atto: se il pattern non trova nulla l'asserzione esplode invece di
 contare un verde bugiardo (e' il modo in cui due giri di questa prova erano passati verdi per colpa
 dell'arness, non della lavagna).
 
-Le undici mutazioni, e perche' proprio queste:
-  a  strumento nuovo in palette, nessun ramo scritto da nessuna parte
-  b  un tipo tolto da TUTTI i rami di getElements (una sola occorrenza non basta: ce n'e' un'altra)
-  c  un campo tolto dalla lista bianca del payload
-  d  un tipo linea tolto dalla lista ['pass','dribble',...].includes(tipo) della miniatura -- il ramo
-     annidato lo nomina ancora: SOLO la regola "catena principale" lo vede, ed e' il buco che le altre
-     due misure non coprivano
-  e  il ramo text in fondo a drawElementsCanvas (prova che il bound del blocco arriva a riga ~1191)
-  f  il ramo line della miniatura
-  g  lo sbaglio realistico: un sesto strumento linea in palette e sulla lavagna, dimenticato in miniatura
-  h  un campo nuovo sull'elemento, dimenticato nella lista bianca del payload
-  i  la mappa `legacyTipi` diverge fra i due file: una chiave tolta dalla SOLA miniatura (un tipo
-     che si dipinge in campo e non nel PDF, senza nessun errore -- sono 132 elementi su PROD)
-  l  la mappa diverge per VALORE nella sola lavagna: il tipo viene disegnato, ma come un altro oggetto
-  m  la mappa cancellata del tutto dalla miniatura: i cinque tipi tornano invisibili in miniatura/PDF
+Le quindici mutazioni, e perche' proprio queste:
+   a  strumento nuovo in palette, nessun ramo scritto da nessuna parte
+   b  un tipo tolto da TUTTI i rami di getElements (una sola occorrenza non basta: ce n'e' un'altra)
+   c  un campo tolto dalla lista bianca del payload
+   d  un tipo linea tolto dalla lista ['pass','dribble',...].includes(tipo) della miniatura -- il ramo
+      annidato lo nomina ancora: SOLO la regola "catena principale" lo vede, ed e' il buco che le altre
+      due misure non coprivano
+   e  il ramo text in fondo a drawElementsCanvas (prova che il bound del blocco arriva a riga ~1191)
+   f  il ramo line della miniatura
+   g  lo sbaglio realistico: un sesto strumento linea in palette e sulla lavagna, dimenticato in miniatura
+   h  un campo nuovo sull'elemento, dimenticato nella lista bianca del payload
+   i  la mappa `legacyTipi` diverge fra i due file: una chiave tolta dalla SOLA miniatura (un tipo
+      che si dipinge in campo e non nel PDF, senza nessun errore -- sono 132 elementi su PROD)
+   l  la mappa diverge per VALORE nella sola lavagna: il tipo viene disegnato, ma come un altro oggetto
+   m  la mappa cancellata del tutto dalla miniatura: i cinque tipi tornano invisibili in miniatura/PDF
+   n  la PENNA (`free`) tolta dalla SOLA catena colore di getElements -- esiste solo da quando le due
+      catene si misurano separate: prima la guardia ancora intatta nell'altra copriva il buco
+   o  la penna tolta dalla SOLA catena geometria di getElements: l'oggetto parte senza `points` e il
+      tratto diventa un segmento tra i due capi, a schermo ancora "quasi" giusto
+   p  il ramo `free` della miniatura: a schermo c'e', nel PDF del mister no
+   q  la penna tolta dalla catena di nascita (createLineElement): le quattro serializzazioni sono scritte
+      ma lo strumento non disegna piu' niente
 
-  python3 scripts/test/prova_misura_serializzazioni_lavagna.py
+   r  (deve RESTARE verde) il pulsante della penna tolto dalla palette lasciando i rami: e' la regola
+      «si toglie il pulsante, non il tipo», quella per cui `player` e' ancora disegnabile
+
+   python3 scripts/test/prova_misura_serializzazioni_lavagna.py
 """
 import os
 import re
@@ -154,6 +165,65 @@ v = sostituisci(v, "    else if (Object.prototype.hasOwnProperty.call(legacyTipi
                 "", 'm2', 1)
 MUTAZIONI['m mappa legacy cancellata dalla miniatura'] = (html0, v)
 
+# ── n/o/p/q: la PENNA A MANO LIBERA (`free`), il tipo nuovo del 2026-12-03 ──────────────────────────
+# Sono quattro mutazioni per un tipo solo perche' quel tipo vive in quattro punti scritti a mano, e' la
+# regola della lavagna. Le prime due esistono solo da quando `getElements` viene misurato nelle sue DUE
+# catene separate: finche' il blocco era un testo unico, `trovati` era l'unione delle due e la guardia
+# ancora intatta copriva il buco -- l'oggetto partiva senza `colore` (la lista bianca metteva il default
+# '#3b82f6' e nessuno lo vedeva) o senza `points` (il tratto diventava un segmento tra i due capi).
+# Le àncore portano la riga di corpo accanto alla guardia proprio per questo: `}else if(tipo==='line'||
+# tipo==='free'){` da sola compare TRE volte (le due catene di getElements + repositionElements), e una
+# mutazione che colpisce il ramo sbagliato e' un giro che parla dell'arness e non della lavagna.
+_ANCORA_CATENA = "}else if(tipo==='line'||tipo==='free'){"
+MUTAZIONI['n free dalla sola catena colore di getElements'] = (
+    sostituisci(html0, _ANCORA_CATENA + "\n          if(child.stroke())elColor=child.stroke();",
+                "}else if(tipo==='line'){\n          if(child.stroke())elColor=child.stroke();", 'n', 1), vue0)
+
+MUTAZIONI['o free dalla sola catena geometria di getElements'] = (
+    sostituisci(html0, _ANCORA_CATENA + "\n          var fpts=child.getAttr('fieldPoints');",
+                "}else if(tipo==='line'){\n          var fpts=child.getAttr('fieldPoints');", 'o', 1), vue0)
+
+# p) il ramo della miniatura: a schermo il tratto c'e', nel PDF del mister no. E' la prova regina delle
+#    quattro serializzazioni, e nessun test col browser la vede perche' il PDF non viene aperto
+MUTAZIONI['p ramo free nella miniatura'] = (
+    html0, sostituisci(vue0, "} else if (tipo === 'free') {",
+                       "} else if (tipo === 'free_NON_PIU_USATO') {", 'p', 1))
+
+# q) la nascita al gesto: `free` tolto dalla catena di createLineElement. L'elemento non nasce piu', ma
+#    le altre tre serializzazioni restano scritte: e' il tipo che "esiste ma non si puo' disegnare"
+MUTAZIONI['q free dalla catena di nascita'] = (
+    sostituisci(html0, "else if(currentTool==='free')el=createFreeEl(",
+                "else if(currentTool==='free_NON_PIU_USATO')el=createFreeEl(", 'q', 1), vue0)
+
+# s) il nome Konva che SEMBRA giusto: `strokeLineCap` nei costruttori del tratto. Sul pristino e' un
+#    no-op silenzioso (imposta due attributi che il contesto di Konva 9.3.22 non legge), quindi a schermo
+#    il tratto esce con gli spigoli a `butt` mentre il codice racconta "round": nessun test col browser
+#    lo vede perche' nessuno misura il cap, e nessun confronto campo-per-campo lo vede perche' il cap non
+#    viene serializzato. E' il difetto che ho scritto io il 3/12/2026
+MUTAZIONI['s strokeLineCap nei costruttori del tratto'] = (
+    sostituisci(html0, "lineCap:'round',lineJoin:'round',tension:FREE_TENSIONE});",
+                "strokeLineCap:'round',strokeLineJoin:'round',tension:FREE_TENSIONE});", 's', 2), vue0)
+
+# t) lo stesso nome, ma chiamato come METODO dentro loadElement: qui non e' piu' cosmetico, perche'
+#    `line.strokeLineCap` non esiste e la chiamata fa VOLARE loadElement. E' il modo in cui il tratto
+#    spariva alla riapertura in silenzio, ed e' il difetto che il guard-rail col browser ha beccato
+MUTAZIONI['t loadElement chiama l\'accessore inesistente'] = (
+    sostituisci(html0, "line.lineCap('round');line.lineJoin('round');",
+                "line.strokeLineCap('round');line.strokeLineJoin('round');", 't', 1), vue0)
+
+# ── le manomissioni che DEVONO restare verdi ────────────────────────────────────────────────────────
+# Perche' un giro "deve restare verde" sta in un negative test: la regola della lavagna e' «si toglie il
+# pulsante, NON il tipo» (il tipo `player` senza pulsante sta in tutte le serializzazioni perche' gli
+# esercizi gia' salvati del mister ne sono pieni, e cancellarne i rami li cancellerebbe dalla vista IN
+# SILENZIO). Una misura che grida al buco anche quando il pulsante va via non e' una misura: e' rumore,
+# e il rumore e' il posto dove un buco vero si nasconde. Questa e' la coppia discriminatoria di `a`:
+# stesso tipo, due manomissioni, due verdetti opposti
+VERDI = {}
+
+# r) il pulsante della penna tolto dalla palette, i quattro rami lasciati al loro posto: legittimo
+VERDI['r pulsante free tolto (rami lasciati)'] = (
+    sostituisci(html0, ",\n      {type:'free',label:'Penna',icon:'\u270e'}", "", 'r', 1), vue0)
+
 print('=== il file vero, come controllo di partenza (deve restare verde) ===')
 rosso, _ = lancia(html0, vue0, 'pristino')
 assert not rosso, 'LA MISURA DA BUCHI SUL FILE VERO: non e\' una misura, e\' rumore'
@@ -168,11 +238,33 @@ for k, (h_, v_) in MUTAZIONI.items():
     if not rosso:
         mancanti.append(k)
     for riga in output.splitlines():
-        if ('senza ramo' in riga or 'NON diramate' in riga or 'NON nel payload' in riga
-                or 'legacyTipi' in riga or 'chiavi diverse' in riga or '(atteso ' in riga):
+        if ('senza ramo' in riga or 'NON diramati' in riga or 'NON nel payload' in riga
+                or 'legacyTipi' in riga or 'chiavi diverse' in riga or '(atteso ' in riga
+                or 'non invoca MAI' in riga):
             print(f'            {riga.strip()}')
 
 print()
 print(f'  {len(MUTAZIONI) - len(mancanti)}/{len(MUTAZIONI)} mutazioni viste rosse' +
       ('' if not mancanti else '  -> NON affidabile: ' + ', '.join(mancanti)))
-sys.exit(1 if mancanti else 0)
+
+# Le manomissioni che DEVONO restare verdi. Un negative che verifica solo "diventa rosso" non distingue
+# una misura da un allarme sempre acceso: se gridasse al buco anche sul togliere un pulsante (operazione
+# legittima, e' cosi' che `player` e' uscito dalla palette restando disegnabile) sarebbe rumore, e il
+# rumore e' cio' che rende ignorabili i rossi veri
+print()
+print(f'=== le {len(VERDI)} manomissioni legittime (DEVONO restare verdi) ===')
+falsi_allarmi = []
+for k, (h_, v_) in VERDI.items():
+    rosso, output = lancia(h_, v_, k)
+    print(f'  {"ok    " if not rosso else "GRIDO "} {k}')
+    if rosso:
+        falsi_allarmi.append(k)
+        for riga in output.splitlines():
+            if 'senza ramo' in riga or 'NON diramati' in riga or 'NON nel payload' in riga \
+                    or 'non invoca MAI' in riga:
+                print(f'            {riga.strip()}')
+
+print()
+print(f'  {len(VERDI) - len(falsi_allarmi)}/{len(VERDI)} legittime riconosciute tali' +
+      ('' if not falsi_allarmi else '  -> rumore: ' + ', '.join(falsi_allarmi)))
+sys.exit(1 if (mancanti or falsi_allarmi) else 0)

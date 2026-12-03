@@ -104,6 +104,10 @@
     if(tipo==='pole')return '#ef4444';
     if(tipo==='goal')return '#ffffff';
     if(tipo==='text')return '#ffffff';
+    // Ambra: il tratto libero e' una nota a matita sul campo, deve vedersi sull'erba verde e non
+    // confondersi con le righe del campo (bianche) ne' con i giocatori. E' un colore della tavolozza,
+    // altrimenti il selettore non riesce ad evidenziare la fiala corrispondente
+    if(tipo==='free')return '#f59e0b';
     return '#000000';
   }
   function rgbToHex(rgb){
@@ -133,6 +137,15 @@
   function tipoDisegno(t){return Object.prototype.hasOwnProperty.call(legacyTipi,t)?legacyTipi[t]:t}
   var colors=['#3b82f6','#ef4444','#22c55e','#f59e0b','#f97316','#ffffff','#a78bfa','#ec4899','#06b6d4','#6b7280'];
   var lineTools=['pass','dribble','wallpass','shot','movement','line'];
+  // ── il tratto a mano libera ───────────────────────────────────────────────────────────────────
+  // Il dito non e' un mouse: campionare ogni `touchmove` darebbe migliaia di punti per una riga, e
+  // `points` finisce nel JSONB `allenamenti.esercizi` (e nel PDF). Le tre costanti sono il compromesso
+  // tra il tratto che sembra quello che il mister ha fatto e il peso che il documento si porta dietro.
+  var FREE_W=2.5;          // spessore del tratto, come le frecce (le righe del campo sono ~2)
+  var FREE_TENSIONE=0.4;   // Konva.Line tension: addolcisce i segmenti, cosi' il tratto non sembra spezzato
+  var FREE_PASSO=6;        // px minimi tra due punti campionati: sotto questa distanza e' tremito del dito
+  var FREE_MAX_PUNTI=120;  // tetto duro: un tratto piu' lungo si ferma, non esplode nel documento
+  var FREE_EPS=1.8;        // epsilon di Ramer-Douglas-Pucker in px: tiene solo i punti che contano
 
   var toolSections=[
     {title:'',tools:[
@@ -162,7 +175,8 @@
       {type:'wallpass',label:'A muro',icon:'↬'},
       {type:'shot',label:'Tiro',icon:'⤴'},
       {type:'movement',label:'Movimento',icon:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12q2.5-6 5 0t5 0t5 0"/><polyline points="16,7 21,12 16,17"/></svg>'},
-      {type:'line',label:'Linea',icon:'─'}
+      {type:'line',label:'Linea',icon:'─'},
+      {type:'free',label:'Penna',icon:'✎'}
     ]},
     {title:'Altro',tools:[
       {type:'zone',label:'Zona',icon:'▦'},
@@ -317,7 +331,7 @@
           child.scaleX(newLen/baseLen);
           child.scaleY(1);
         }
-      }else if(tipo==='line'){
+      }else if(tipo==='line'||tipo==='free'){
         var fpts=child.getAttr('fieldPoints');
         if(!fpts||fpts.length<4){
           var curPts=child.points()||[];
@@ -386,7 +400,7 @@
           });
         }else if(tipo==='pass'||tipo==='dribble'||tipo==='wallpass'||tipo==='shot'||tipo==='movement'){
           var ln=firstStroke(child);if(ln)elColor=ln;
-        }else if(tipo==='line'){
+        }else if(tipo==='line'||tipo==='free'){
           if(child.stroke())elColor=child.stroke();
         }else if(tipo==='text'){
           if(child.fill())elColor=child.fill();
@@ -450,7 +464,7 @@
             el.rotazione=child.rotation()||0;
             el.scaleX=1;el.scaleY=1;
           }
-        }else if(tipo==='line'){
+        }else if(tipo==='line'||tipo==='free'){
           var fpts=child.getAttr('fieldPoints');
           if(!fpts||fpts.length<4){
             var canvasPts=getLineCanvasPoints(child);
@@ -488,7 +502,7 @@
         if(c!==transformer){
           var t=c.getAttr?c.getAttr('dataElement'):undefined;
           if(!t)continue;
-          if(t==='line'||['pass','dribble','wallpass','shot','movement'].indexOf(t)>=0){
+          if(t==='line'||t==='free'||['pass','dribble','wallpass','shot','movement'].indexOf(t)>=0){
             // Già normalizzato accuratamente da normalizeLine/normalizeArrow
           }else{
             var fp=toField(c.x(),c.y());
@@ -605,7 +619,7 @@
       newEl.setAttr('origX2',x2);newEl.setAttr('origY2',y2);
       newEl.setAttr('fieldX',(x1+x2)/2);newEl.setAttr('fieldY',(y1+y2)/2);
       newEl.children.forEach(function(ln){if(ln&&ln.stroke)ln.stroke(col)});
-    }else if(el.tipo==='line'){
+    }else if(el.tipo==='line'||el.tipo==='free'){
       var fpts=el.points;
       if(!fpts||fpts.length<4){
         fpts=[el.x1!=null?el.x1:0, el.y1!=null?el.y1:0, el.x2!=null?el.x2:0, el.y2!=null?el.y2:0];
@@ -616,7 +630,18 @@
         pts.push(cc.x,cc.y);
       }
       var line=new Konva.Line({points:pts,stroke:col,strokeWidth:2});
-      line.setAttr('dataElement','line');
+      // il tratto libero si distingue SOLO qui: stessa geometria di `line`, in piu' la curva addolcita
+      // e le estremita' arrotondate che aveva quando e' nato dal dito
+      if(el.tipo==='free'){
+        line.strokeWidth(FREE_W);line.tension(FREE_TENSIONE);
+        // `lineCap`/`lineJoin` e NON `strokeLineCap`/`strokeLineJoin`: misurato su konva.min.js 9.3.22
+        // servito da DEV, gli accessori sono `addGetterSetter(Line,"lineCap")` e il contesto legge
+        // `t.attrs.lineCap` in `_applyLineCap`. `strokeLineCap` **non esiste nel build** (zero
+        // occorrenze): chiamarlo come metodo faceva VOLARE loadElement, e il tratto spariva alla
+        // riapertura in silenzio -- preso dal guard-rail col browser PRIMA del deploy, non a occhio
+        line.lineCap('round');line.lineJoin('round');
+      }
+      line.setAttr('dataElement',el.tipo);
       line.setAttr('fieldPoints',fpts);
       line.setAttr('origX1',fpts[0]);line.setAttr('origY1',fpts[1]);
       line.setAttr('origX2',fpts[fpts.length-2]);line.setAttr('origY2',fpts[fpts.length-1]);
@@ -625,11 +650,11 @@
       newEl=line;
     }else if(el.tipo==='text'){
       var c=toCanvas(el.x||0,el.y||0);
-      var text=new Konva.Text({x:c.x,y:c.y,text:el.text||'Testo',fontSize:16,fill:col,draggable:true});text.setAttr('dataElement','text');newEl=text;
+      var text=new Konva.Text({x:c.x,y:c.y,text:el.text||TESTO_DEFAULT,fontSize:16,fill:col,draggable:true});text.setAttr('dataElement','text');abilitaEditTesto(text);newEl=text;
       newEl.setAttr('fieldX',el.x);newEl.setAttr('fieldY',el.y);
       if(sX!==1||sY!==1){newEl.scaleX(sX);newEl.scaleY(sY)}
     }
-    if(newEl && el.rotazione && el.tipo!=='line' && ['pass','dribble','wallpass','shot','movement'].indexOf(el.tipo)<0){
+    if(newEl && el.rotazione && el.tipo!=='line' && el.tipo!=='free' && ['pass','dribble','wallpass','shot','movement'].indexOf(el.tipo)<0){
       newEl.rotation(el.rotazione);
     }
     // il nodo si ricorda il tipo COM'E' SALVATO, non quello disegnato: e' l'unico modo per non riscrivere
@@ -895,6 +920,38 @@ function createBall(x,y){
     pts[pts.length-2]=x2;pts[pts.length-1]=y2;
     return pts;
   }
+  // Ramer-Douglas-Pucker su un array piatto [x,y,x,y,...]: tiene i punti estremi e quelli che si
+  // scostano piu' di eps dalla corda, e butta via il resto. Iterativa (pila, non ricorsione) perche'
+  // un dito veloce su un telefono produce segmenti a migliaia e la ricorsione ci morirebbe.
+  // Perche' serve: senza di essa il tratto campionato a 6px finisce nel JSONB con 300-800 coordinate
+  // per riga, e lo stesso tratto viene trascinato, ridipinto nel PDF e ricopiato dalla copia degli
+  // esercizi. Con eps=1.8px un cerchio a mano resta un cerchio e il conteggio scende a ~20-40 punti.
+  function semplificaPunti(pts,eps){
+    if(!pts||pts.length<6)return pts?pts.slice():[];
+    var n=pts.length/2,keep=new Array(n);
+    keep[0]=true;keep[n-1]=true;
+    var pila=[[0,n-1]];
+    while(pila.length){
+      var seg=pila.pop(),a=seg[0],b=seg[1];
+      var ax=pts[a*2],ay=pts[a*2+1],bx=pts[b*2],by=pts[b*2+1];
+      var dx=bx-ax,dy=by-ay,len2=dx*dx+dy*dy,maxD=-1,idx=-1;
+      for(var i=a+1;i<b;i++){
+        var px=pts[i*2],py=pts[i*2+1],d;
+        if(len2<1e-9){d=Math.sqrt((px-ax)*(px-ax)+(py-ay)*(py-ay))}
+        else{
+          var t=((px-ax)*dx+(py-ay)*dy)/len2;
+          if(t<0)t=0;else if(t>1)t=1;
+          var qx=ax+t*dx-px,qy=ay+t*dy-py;
+          d=Math.sqrt(qx*qx+qy*qy);
+        }
+        if(d>maxD){maxD=d;idx=i}
+      }
+      if(maxD>eps&&idx>0&&idx<b){keep[idx]=true;pila.push([a,idx],[idx,b])}
+    }
+    var out=[];
+    for(var i=0;i<n;i++){if(keep[i])out.push(pts[i*2],pts[i*2+1])}
+    return out.length>=4?out:pts.slice();
+  }
   function createArrow(x1,y1,x2,y2,style){
     style=style||'pass';
     var angle=Math.atan2(y2-y1,x2-x1)*180/Math.PI,len=Math.sqrt((x2-x1)*(x2-x1)+(y2-y1)*(y2-y1)),aLen=Math.min(18, len*0.4);
@@ -946,9 +1003,81 @@ function createBall(x,y){
     n.setAttr('fieldX',(f1.x+f2.x)/2);n.setAttr('fieldY',(f1.y+f2.y)/2);
     return n;
   }
-  function createTextEl(x,y){var t=new Konva.Text({x:x,y:y,text:'Testo',fontSize:16,fill:currentColor,draggable:true});t.setAttr('dataElement','text');return t}
+  // Il tratto a mano libera E' una Konva.Line con i punti raccolti dal dito: stessa geometria, stessa
+  // normalizzazione (normalizeLine), stessa serializzazione (points in %) e stesso ridisegno sul
+  // resize di `line`. Non e' una classe a parte perche' due rappresentazioni dello stesso oggetto sono
+  // due verita' che divergono -- e qui la divergenza si paga in quattro serializzazioni.
+  // I punti si salvano come CONTROLLO della curva: con la stessa `tension` il ridisegno coincide, e
+  // `getLineCanvasPoints` legge `points()`, non la curva spianata.
+  function createFreeEl(pts){
+    var n=new Konva.Line({points:pts.slice(),stroke:currentColor,strokeWidth:FREE_W,
+                          lineCap:'round',lineJoin:'round',tension:FREE_TENSIONE});
+    n.setAttr('dataElement','free');
+    n.draggable(true);
+    var fpts=[];
+    for(var i=0;i<pts.length;i+=2){var f=toField(pts[i],pts[i+1]);fpts.push(f.x,f.y)}
+    n.setAttr('fieldPoints',fpts);
+    n.setAttr('origX1',fpts[0]);n.setAttr('origY1',fpts[1]);
+    n.setAttr('origX2',fpts[fpts.length-2]);n.setAttr('origY2',fpts[fpts.length-1]);
+    n.setAttr('fieldX',(fpts[0]+fpts[fpts.length-2])/2);n.setAttr('fieldY',(fpts[1]+fpts[fpts.length-1])/2);
+    return n;
+  }
+  function createTextEl(x,y){var t=new Konva.Text({x:x,y:y,text:TESTO_DEFAULT,fontSize:16,fill:currentColor,draggable:true});t.setAttr('dataElement','text');abilitaEditTesto(t);return t}
+  // ── il testo degli elementi `text` ────────────────────────────────────────────────────────────────
+  // Fin qui lo strumento Testo creava un Konva.Text con la stringa fissa 'Testo' e NON esisteva nessun
+  // percorso per cambiarlo: niente prompt, niente doppio tap, nessun input. Il testo viaggiava eccome
+  // (`getElements` serializza child.text(), `loadElement` lo rimette) ma restava 'Testo' per sempre, e
+  // il mister si trovava nel documento un oggetto che dice "Testo" al posto di "Pressing alto"
+  // (segnalato il 3/12/2026).
+  // Perche' window.prompt e non un input DOM posizionato sul nodo: misurato sull'APK (classes*.dex)
+  // Capacitor 8 implementa onJsPrompt -- c'e' `lambda$onJsPrompt$8/9/10` e il tipo `android.webkit
+  // .JsPromptResult` -- quindi il dialog nativo con campo di testo esce ANCHE sul telefono, e la lavagna
+  // usa gia' confirm('Cancellare tutto?') dallo stesso posto. Un input posizionato sul nodo avrebbe
+  // portato tre problemi suoi (la trasformazione campo->pixel, la tastiera che lo copre, la corsa fra il
+  // blur e i gestori mousedown di Konva) per far digitare venticinque caratteri
+  var TESTO_DEFAULT='Testo';
+  function chiediTesto(nodo,perNascita){
+    var cur=(nodo&&typeof nodo.text==='function')?(nodo.text()||''):'';
+    // un WebView senza prompt non deve rendere lo strumento inutilizzabile: alla nascita resta il default
+    // (come oggi), e il doppio tap per modificare continua a funzionare
+    if(typeof window.prompt!=='function')return perNascita?TESTO_DEFAULT:null;
+    var r=window.prompt(perNascita?'Testo da scrivere (doppio tap su un testo gia\' messo per modificarlo):':'Modifica il testo:',cur);
+    if(r===null||r===undefined)return null;              // Annulla: non si tocca niente
+    r=String(r).replace(/^\s+|\s+$/g,'');
+    if(!r)return null;   // vuoto: un Text senza testo e' un oggetto INVISIBILE che resta nel JSONB e nel PDF
+    return r;
+  }
+  function applicaTesto(nodo,testo){
+    nodo.text(testo);
+    // il box del transformer non si ridimensiona da solo: se il testo e' selezionato va riagganciato,
+    // altrimenti il mister continua a vedere le maniglie della misura vecchia
+    var sel=transformer.nodes();
+    if(sel.length&&sel.indexOf(nodo)>=0){transformer.nodes([]);transformer.nodes([nodo])}
+    elementLayer.batchDraw();
+    canvasModifiedAt=Date.now();sendElements();
+  }
+  // UNA sola funzione aggancia il gesto, chiamata sia alla nascita sia al caricamento: due copie
+  // divergerebbero il giorno che si aggiunge una guardia (e' la ragione per cui esiste `startDraw`)
+  function abilitaEditTesto(n){
+    // `dbltap` e' il gemello touch di `dblclick` (in Konva 9.3.22 entrambi derivati da pointerdblclick,
+    // misurato nel build servito): senza il primo, sul telefono -- che e' dove la lavagna si usa davvero
+    // -- il testo sarebbe ancora immutabile
+    n.on('dblclick dbltap',function(e){
+      // con uno strumento attivo il doppio tap deve continuare a PIAZZARE un oggetto nuovo: la modifica
+      // si fa con Seleziona, che e' anche il modo in cui il mister vede le maniglie attorno al testo
+      if(currentTool!=='select')return;
+      if(e&&e.evt&&e.evt.preventDefault)e.evt.preventDefault();
+      var nuovo=chiediTesto(n,false);
+      if(nuovo===null)return;
+      applicaTesto(n,nuovo);
+    });
+  }
 
   var isDrawing=false,drawStart=null,tempLine=null;
+  // stato della penna: la raccolta dei punti del dito, separata da quella delle frecce perche' ha una
+  // vita diversa (le frecce hanno DUE capi, il tratto ha N punti e si scarta se il dito non si e'
+  // mosso). `freePunti` e' la raccolta SEMPLIFICATA, quella che diventa elemento
+  var isFreehand=false,strokePts=null,freeTemp=null,freePunti=null;
 
   function placeElement(x,y){
     var el;
@@ -965,7 +1094,15 @@ function createBall(x,y){
     else if(currentTool==='coord')el=createCoord(x,y);
     else if(currentTool==='pole')el=createPole(x,y);
     else if(currentTool==='goal')el=createGoal(x,y);
-    else if(currentTool==='text')el=createTextEl(x,y);
+    else if(currentTool==='text'){
+      el=createTextEl(x,y);
+      // si chiede PRIMA di aggiungere al layer: un Text rifiutato o vuoto che resta nel layer diventa un
+      // oggetto invisibile nel JSONB (`getElements` serializza text='' e la miniatura non dipinge niente),
+      // che e' il modo in cui un disegno si popola di cose che nessuno vede
+      var nuovoTesto=chiediTesto(el,true);
+      if(nuovoTesto===null){el.destroy();el=null;return}
+      el.text(nuovoTesto);
+    }
     if(el){
       var fp=toField(x,y);
       el.setAttr('fieldX',fp.x);el.setAttr('fieldY',fp.y);
@@ -980,6 +1117,10 @@ function createBall(x,y){
     else if(currentTool==='shot')el=createShot(x1,y1,x2,y2);
     else if(currentTool==='movement')el=createArrow(x1,y1,x2,y2,'movement');
     else if(currentTool==='line')el=createLineEl(x1,y1,x2,y2);
+    // i punti del dito arrivano da `freePunti`, che e' lo stato della raccolta come `drawStart` lo e'
+    // per le frecce; la caduta sui 4 capi serve per chiamare questa funzione anche da sola (il
+    // guard-rail la esegue) e per un dito che si e' mosso di un solo campione
+    else if(currentTool==='free')el=createFreeEl(freePunti&&freePunti.length>=4?freePunti:[x1,y1,x2,y2]);
     if(el){elementLayer.add(el);transformer.nodes([el]);elementLayer.batchDraw();canvasModifiedAt=Date.now();sendElements()}
   }
 
@@ -987,7 +1128,7 @@ function createBall(x,y){
     var n=e.target;
     if(n&&n.getAttr){
       var t=n.getAttr('dataElement');
-      if(t==='line')normalizeLine(n);
+      if(t==='line'||t==='free')normalizeLine(n);
       else if(['pass','dribble','wallpass','shot','movement'].indexOf(t)>=0)normalizeArrow(n);
     }
     canvasModifiedAt=Date.now();
@@ -998,34 +1139,66 @@ function createBall(x,y){
     nodes.forEach(function(n){
       if(!n||!n.getAttr)return;
       var t=n.getAttr('dataElement');
-      if(t==='line')normalizeLine(n);
+      if(t==='line'||t==='free')normalizeLine(n);
       else if(['pass','dribble','wallpass','shot','movement'].indexOf(t)>=0)normalizeArrow(n);
     });
     canvasModifiedAt=Date.now();
     sendElements();
   });
 
-  fieldLayer.on('mousedown touchstart',function(e){
-    if(currentTool==='select')return;
-    var pos=stage.getPointerPosition();
+  // UNA sola funzione di avvio, chiamata da entrambi i gestori del mousedown (quello sul campo e
+  // quello sullo stage nudo): prima erano due copie byte a byte, e la raccolta del tratto a mano
+  // libera sarebbe stata la terza copia di un pezzo di codice che deve valere per entrambi i percorsi.
+  // Sono due perche' il click puo' cadere su un rettangolo del campo o fuori da esso, e Konva assegna
+  // l'evento a chi lo riceve.
+  function startDraw(pos){
+    if(currentTool==='free'){
+      isFreehand=true;
+      strokePts=[pos.x,pos.y];
+      freeTemp=new Konva.Line({points:strokePts.slice(),stroke:currentColor,strokeWidth:FREE_W,
+                               lineCap:'round',lineJoin:'round',tension:FREE_TENSIONE});
+      tempLayer.add(freeTemp);tempLayer.batchDraw();
+      return;
+    }
     if(lineTools.indexOf(currentTool)>=0){
       isDrawing=true;drawStart={x:pos.x,y:pos.y};
       tempLine=new Konva.Line({points:[pos.x,pos.y,pos.x,pos.y],stroke:currentColor,strokeWidth:2.5,dash:currentTool==='dribble'?[6,4]:[]});
       tempLayer.add(tempLine);tempLayer.batchDraw();
-    }else{placeElement(pos.x,pos.y)}
+      return;
+    }
+    placeElement(pos.x,pos.y);
+  }
+
+  fieldLayer.on('mousedown touchstart',function(e){
+    if(currentTool==='select')return;
+    var pos=stage.getPointerPosition();
+    if(!pos)return;
+    startDraw(pos);
   });
 
   stage.on('mousedown touchstart',function(e){
     if(e.target!==stage||currentTool==='select')return;
     var pos=stage.getPointerPosition();
-    if(lineTools.indexOf(currentTool)>=0){
-      isDrawing=true;drawStart={x:pos.x,y:pos.y};
-      tempLine=new Konva.Line({points:[pos.x,pos.y,pos.x,pos.y],stroke:currentColor,strokeWidth:2.5,dash:currentTool==='dribble'?[6,4]:[]});
-      tempLayer.add(tempLine);tempLayer.batchDraw();
-    }else{placeElement(pos.x,pos.y)}
+    if(!pos)return;
+    startDraw(pos);
   });
 
   stage.on('mousemove touchmove',function(e){
+    if(isFreehand){
+      if(!freeTemp||!strokePts)return;
+      e.evt.preventDefault();
+      var pos=stage.getPointerPosition();
+      if(!pos)return;
+      var n=strokePts.length,dx=pos.x-strokePts[n-2],dy=pos.y-strokePts[n-1];
+      // sotto FREE_PASSO e' il tremito del dito: aggiungerlo renderebbe il tratto seghettato e
+      // gonfierebbe il documento di coordinate che non dicono niente
+      if(dx*dx+dy*dy<FREE_PASSO*FREE_PASSO)return;
+      if(n/2>=FREE_MAX_PUNTI)return;   // tetto: il tratto si ferma, non esplode nel JSONB
+      strokePts.push(pos.x,pos.y);
+      freeTemp.points(strokePts.slice());
+      tempLayer.batchDraw();
+      return;
+    }
     if(!isDrawing||!tempLine)return;
     e.evt.preventDefault();
     var pos=stage.getPointerPosition();
@@ -1034,6 +1207,20 @@ function createBall(x,y){
   });
 
   stage.on('mouseup touchend',function(e){
+    if(isFreehand){
+      isFreehand=false;
+      if(freeTemp){freeTemp.destroy();freeTemp=null;tempLayer.batchDraw()}
+      var pts=strokePts;strokePts=null;
+      // un TAP non e' un tratto: le frecce, sotto i 15px, cadono su placeElement. Qui non c'e' niente
+      // da piazzare, e creare un segmento da un punto sarebbe spazzatura nel documento
+      if(!pts||pts.length<6){freePunti=null;return}
+      freePunti=semplificaPunti(pts,FREE_EPS);
+      if(freePunti.length>=4){
+        createLineElement(freePunti[0],freePunti[1],freePunti[freePunti.length-2],freePunti[freePunti.length-1]);
+      }
+      freePunti=null;
+      return;
+    }
     if(!isDrawing)return;
     isDrawing=false;
     if(tempLine){tempLine.destroy();tempLine=null;tempLayer.batchDraw()}

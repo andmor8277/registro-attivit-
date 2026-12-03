@@ -29,13 +29,26 @@
 #                                                        statica resta verde perche' la mappa e' intatta
 #   legacy-forma    -> player-red mappato su 'ball'     : l'elemento c'e', ma e' un altro oggetto
 #
+# E i due giri sulla PENNA a mano libera (3/12/2026), che sono la stessa cosa misurata da due lati:
+#   penna-tensione -> createFreeEl perde la curva : rossa la nascita, VERDE la riapertura (la rimette
+#                        loadElement). Se diventassero rosse entrambe, le due asserzioni sarebbero una la
+#                        copia dell'altra e una delle due sarebbe codice morto
+#   penna-carico   -> il ramo di loadElement non rimette piu' curva, spessore e capi arrotondati: rossa
+#                        solo la meta' "dopo la riapertura". E' la classe di difetto che nessuna
+#                        serializzazione vede: punti, colore e tipo restano giusti a terra
+#   penna-cap      -> il costruttore perde gli spigoli arrotondati (`lineCap:'butt'`). E' ESATTAMENTE il
+#                        difetto che ho scritto io il 3/12/2026: allora era `strokeLineCap`, un nome che in
+#                        Konva 9.3.22 non esiste, quindi l'attributo non veniva mai letto e il tratto
+#                        usciva squadrato mentre il codice raccontava "round". Nessun errore, nessuna
+#                        serializzazione mossa (il cap non finisce nel JSONB): lo vede solo il nodo Konva
+#
 # Due meta' diverse, e la differenza e' il punto:
 #   la PARTE A legge il SORGENTE LOCALE   -> basta mutare il file qui
 #   le PARTI B..F girano contro DEV        -> serve la mutazione dentro il container (--dev)
 # Il caso `pdf` e' la prova regina: la mutazione e' visibile SOLO alla statica, il browser resta
 # verde. E' la classe di difetto che nessuno vede perche' nessuno guarda il PDF dal test.
 #
-# Uso: bash scripts/test/negative_lavagna.sh            # tutti i dieci giri
+# Uso: bash scripts/test/negative_lavagna.sh            # tutti e quindici i giri
 #        bash scripts/test/negative_lavagna.sh whitelist # uno solo
 set -u
 # REPO derivato dalla posizione dello script (non il path della mia postazione): un arnese dei
@@ -70,6 +83,22 @@ cases() {
     # discriminatorio sull'asserzione della forma: l'elemento c'e', ma e' disegnato come un altro oggetto
     legacy-identita) echo "mutare legacy-identita --dev" ;;
     legacy-forma)    echo "mutare legacy-forma --dev" ;;
+    # i due giri sulla PENNA a mano libera (3/12/2026). Sono la stessa asserzione misurata nei DUE punti
+    # di codice che la producono -- `createFreeEl` (nascita) e `loadElement` (caricamento) -- e vanno tenuti
+    # separati perche' e' cosi' che si vede che non sono una copia l'una dell'altra: con la curva tolta
+    # alla sola nascita, la tensione dopo la riapertura RESTA verde (la rimette loadElement), e viceversa
+    penna-tensione) echo "mutare penna-tensione --dev" ;;
+    penna-carico)   echo "mutare penna-carico --dev" ;;
+    # il terzo pezzo della penna: il CAP. E' il difetto che ho scritto io il 3/12/2026 (`strokeLineCap`,
+    # nome che in Konva 9.3.22 non esiste), e va tenuto separato dagli altri due perche' e' la classe di
+    # difetto che NESSUNA serializzazione vede: il cap non finisce nel JSONB, il costruttore non da'
+    # errore, e a schermo il tratto esce squadrato
+    penna-cap)      echo "mutare penna-cap --dev" ;;
+    # i due giri sullo strumento Testo (3/12/2026, «lo strumento Testo non permette di modificare il
+    # testo all'interno»). Sono le DUE meta' del percorso, e `testo-non-applicato` e' il reclamo del
+    # titolare congelato: il dialog apre, la risposta viene buttata via
+    testo-non-applicato) echo "mutare testo-non-applicato --dev" ;;
+    testo-senza-gesto) echo "mutare testo-senza-gesto --dev" ;;
     *) return 1 ;;
   esac
 }
@@ -101,6 +130,32 @@ expected_rossi() {
                              "il nodo Konva di player-red esiste" "il nodo Konva di disk-orange esiste" ;;
     # l'elemento arriva, ma disegnato come un altro oggetto: rossa SOLO l'asserzione sulla forma
     legacy-forma)    printf '%s\n' "si disegna come un giocatore" ;;
+    # LA PENNA, meta' NASCITA: createFreeEl perde la curva. I punti, il colore e il tipo restano quelli,
+    # quindi tutto cio' che riguarda la serializzazione deve stare verde -- e deve stare verde ANCHE la
+    # tensione dopo la riapertura, perche' quella la rimette loadElement. E' la prova che le due asserzioni
+    # sulla curva non sono una copia l'altra
+    penna-tensione) printf '%s\n' "addolcito dalla curva" ;;
+    # LA PENNA, meta' CARICAMENTO: il ramo di loadElement non rimette piu' curva, spessore e capi. Rossa
+    # solo la metà "dopo la riapertura", mentre la nascita resta verde per gli stessi motivi
+    penna-carico)   printf '%s\n' "ancora addolcito" "estremita' restano arrotondate" "spessore e' quello del tratto" ;;
+    # LA PENNA, meta' CAP: il costruttore perde gli spigoli arrotondati. Rossa SOLO la coppia sul nodo
+    # Konva alla nascita. Il colore, i punti e la curva restano verdi (non sono toccati) e VERDE resta
+    # anche l'asserzione sul cap DOPO la riapertura, perche' `loadElement` lo rimette esplicitamente:
+    # e' la coppia discriminatoria che prova che le due non sono una la copia dell'altra
+    penna-cap)      printf '%s\n' "le estremita' del tratto sono arrotondate" "incastri del tratto sono arrotondati" ;;
+    # IL RECLAMO DEL TITOLARE CONGELATO: il dialog apre e la risposta viene buttata via. Rosse le quattro
+    # asserzioni che leggono IL TESTO (nascita compresa, perche' la prima modifica fallita lascia 'Testo'
+    # come base per i giri successivi), VERDI il dialog che apre e il testo scritto alla nascita --
+    # `placeElement` scrive `el.text(nuovoTesto)` con una riga sua, non passa da `applicaTesto`
+    testo-non-applicato) printf '%s\n' "il testo scritto dal dialog arriva" "arriva anche al nodo Konva" \
+                                 "Annulla lascia il testo" "un testo vuoto NON sostituisce" \
+                                 "porta la stringa di default" ;;
+    # il doppio tap non e' agganciato al nodo creato dalla palette: qui diventa rossa ANCHE l'apertura del
+    # dialog, che nell'altro giro resta verde. E' la coppia che prova che i due giri non sono lo stesso giro
+    testo-senza-gesto) printf '%s\n' "apre un dialog di TIPO prompt" "il testo scritto dal dialog arriva" \
+                                 "arriva anche al nodo Konva" "Annulla apre comunque il dialog" \
+                                 "Annulla lascia il testo" "un testo vuoto NON sostituisce" \
+                                 "porta la stringa di default" ;;
   esac
 }
 expected_verdi() {
@@ -131,6 +186,25 @@ expected_verdi() {
     legacy-forma)    printf '%s\n' "i due tipi legacy NON spariscono" "arriva a getElements" \
                              "il nodo Konva di disk-orange esiste" "il Jolly e un ROMBO" \
                              "un tipo sconosciuto non si aggiunge" ;;
+    # la nascita perde la curva ma il CARICAMENTO la rimette: se "ancora addolcito" diventasse rossa anche
+    # qui, le due asserzioni sarebbero una la copia dell'altra e una delle due e' codice morto
+    penna-tensione) printf '%s\n' "NON e' un segmento da due capi" "ancora addolcito" \
+                            "quello della tavolozza" "ha tanti punti" ;;
+    penna-carico)   printf '%s\n' "addolcito dalla curva" "ha tanti punti" \
+                            "il tratto c'e' ancora" "nessun tipo si perde alla riapertura" ;;
+    # il cap nasce squadrato ma LA RIAPERTURA NO: `loadElement` lo rimette a mano. Se questa asserzione
+    # diventasse rossa insieme a quelle sulla nascita, le due sarebbero una la copia dell'altra
+    penna-cap)      printf '%s\n' "addolcito dalla curva" "NON e' un segmento da due capi" \
+                            "quello della tavolozza" "dopo la riapertura le estremita' restano arrotondate" ;;
+    # il dialog APRE e il testo alla NASCITA arriva: sono le due meta' che la manomissione di sopra non
+    # tocca, e se diventano rosse anche qui le due strade (nascita / modifica) sono una la copia dell'altra
+    testo-non-applicato) printf '%s\n' "apre un dialog di TIPO prompt" "Annulla apre comunque il dialog" \
+                                 "NON crea un oggetto invisibile" "quello digitato, non un default" \
+                                 "alla nascita il testo" ;;
+    # qui il dialog NON apre, ma la nascita funziona: e' l'opposto del giro sopra, e le due liste insieme
+    # sono la prova che `abilitaEditTesto` e `el.text(nuovoTesto)` sono due pezzi di codice diversi
+    testo-senza-gesto) printf '%s\n' "NON crea un oggetto invisibile" "quello digitato, non un default" \
+                                 "alla nascita il testo" ;;
   esac
 }
 
@@ -234,7 +308,10 @@ if [ "${1:-}" = "--log" ]; then
 fi
 
 UNO="${1:-}"
-LISTA="loadelement getelements pdf etichetta whitelist jolly-vuoto rombo jolly-numero legacy-identita legacy-forma"
+# I tre giri sulla penna vanno messi ANCHE qui, non solo in `cases`: un giro che esiste ma non sta nella
+# lista di default non lo lancia mai nessuno, ed e' il modo in cui una promessa presidiata smette di
+# esserlo in silenzio (gia' visto con il negative che "copre" un difetto che non esegue mai)
+LISTA="loadelement getelements pdf etichetta whitelist jolly-vuoto rombo jolly-numero legacy-identita legacy-forma penna-tensione penna-carico penna-cap testo-non-applicato testo-senza-gesto"
 [ -n "$UNO" ] && LISTA="$UNO"
 ESITO=0
 

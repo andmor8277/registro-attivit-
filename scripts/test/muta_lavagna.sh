@@ -127,7 +127,7 @@ case "${1:-stato}" in
     # restava sul disco, il browser eseguiva il pristino e tutti e tre i giri hanno detto "MANCATO ROSSO"
     # (misurato 25/11/2026). Il contratto degli altri e' `mutare <modo> <tipo> [--dev]`
     if [ "${TIPO#--}" != "$TIPO" ]; then DEV="$TIPO"; TIPO="ring"; fi
-    case "$MODO" in loadelement|getelements|pdf|etichetta|whitelist|jolly-vuoto|rombo|jolly-numero|legacy-identita|legacy-forma) ;; *) echo "modi: loadelement|getelements|pdf|etichetta|whitelist|jolly-vuoto|rombo|jolly-numero|legacy-identita|legacy-forma"; exit 2 ;; esac
+    case "$MODO" in loadelement|getelements|pdf|etichetta|whitelist|jolly-vuoto|rombo|jolly-numero|legacy-identita|legacy-forma|penna-tensione|penna-carico|penna-cap|testo-non-applicato|testo-senza-gesto) ;; *) echo "modi: loadelement|getelements|pdf|etichetta|whitelist|jolly-vuoto|rombo|jolly-numero|legacy-identita|legacy-forma|penna-tensione|penna-carico|penna-cap|testo-non-applicato|testo-senza-gesto"; exit 2 ;; esac
     fa_backup
     ORIG=$(h "$F"); ORIG_A=$(h "$A")
     MODO="$MODO" TIPO="$TIPO" F="$F" A="$A" python3 <<'PY'
@@ -257,6 +257,72 @@ elif modo == 'legacy-forma':
     if s.count(vecchio) != 1: print(f"  BLOCCATO: {s.count(vecchio)} occorrenze della mappa (atteso 1)"); sys.exit(3)
     scrivi(f, s.replace(vecchio, "'player-red':'ball'"))
     print("  mutata la mappa: player-red viene disegnato come un pallone invece che come un giocatore")
+
+elif modo == 'penna-tensione':
+    # LA PENNA (3/12/2026). Il tratto nasce da `createFreeEl` senza la curva che lo addolcisce: i punti
+    # sono gli stessi, la serializzazione e' identica, a schermo diventa una poligonale spezzata. Rossa
+    # SOLO l'asserzione sulla tensione alla nascita -- e deve restare VERDE quella sulla tensione dopo la
+    # riapertura, perche' `loadElement` la rimette: sono due pezzi di codice diversi e le due asserzioni
+    # non sono una copia dell'altra (e' il senso del giro gemello `penna-carico`)
+    s = open(f, encoding='utf-8').read()
+    i0 = s.index('function createFreeEl(pts){')
+    i1 = s.index('\n  }', i0)
+    corpo = s[i0:i1]
+    if corpo.count(',tension:FREE_TENSIONE') != 1:
+        print(f"  BLOCCATO: {corpo.count(',tension:FREE_TENSIONE')} tensioni in createFreeEl (atteso 1)"); sys.exit(3)
+    scrivi(f, s[:i0] + corpo.replace(',tension:FREE_TENSIONE', ',tension:0') + s[i1:])
+    print("  mutata la penna: il tratto nasce SPEZZATO (tension 0), la serializzazione non cambia")
+
+elif modo == 'penna-carico':
+    # il ramo di `loadElement` che rimette tensione, spessore e capi arrotondati sul tratto CARICATO.
+    # Togliendolo il tratto resta giusto in tutto cio' che viene serializzato (punti, colore, tipo: le
+    # asserzioni sul salvataggio e sulla riapertura restano verdi) ma a schermo torna una linea sottile
+    # e spezzata. E' la meta' che il giro `penna-tensione` non puo' vedere
+    s = open(f, encoding='utf-8').read()
+    vecchio = "if(el.tipo==='free'){\n        line.strokeWidth(FREE_W);line.tension(FREE_TENSIONE);"
+    if s.count(vecchio) != 1: print(f"  BLOCCATO: {s.count(vecchio)} occorrenze del ramo free di loadElement (atteso 1)"); sys.exit(3)
+    scrivi(f, s.replace(vecchio, "if(el.tipo==='__MUTATO_free__'){\n        line.strokeWidth(FREE_W);line.tension(FREE_TENSIONE);"))
+    print("  mutato il carico: il tratto ridipinto da loadElement perde curva, spessore e capi arrotondati")
+
+elif modo == 'penna-cap':
+    # IL DIFETTO CHE HO SCRITTO IO (3/12/2026). Il tratto nasceva con `strokeLineCap:'round'`: in Konva
+    # 9.3.22 quel nome NON ESISTE (zero occorrenze nel build servito; l'accessore e' `lineCap` e il
+    # contesto legge `attrs.lineCap` in `_applyLineCap`), quindi l'attributo non viene mai letto e il
+    # tratto esce SQUADRATO mentre il codice racconta "round". Il costruttore non da' nessun errore, la
+    # serializzazione non cambia (il cap non finisce nel JSONB) e nessun confronto campo-per-campo lo
+    # vede: esiste solo l'asserzione sul nodo Konva. Rossa la nascita, VERDE la riapertura perche'
+    # `loadElement` lo rimette esplicitamente -- e' la coppia che prova che le due non sono copie
+    s = open(f, encoding='utf-8').read()
+    i0 = s.index('function createFreeEl(pts){')
+    i1 = s.index('\n  }', i0)
+    corpo = s[i0:i1]
+    ANCOR = "lineCap:'round',lineJoin:'round'"
+    if corpo.count(ANCOR) != 1:
+        print(f"  BLOCCATO: {corpo.count(ANCOR)} occorrenze del lineCap in createFreeEl (atteso 1)"); sys.exit(3)
+    scrivi(f, s[:i0] + corpo.replace(ANCOR, "lineCap:'butt',lineJoin:'miter'") + s[i1:])
+    print("  mutata la penna: il tratto nasce SQUADRATO (lineCap butt), nessuna serializzazione cambia")
+
+elif modo == 'testo-non-applicato':
+    # IL DIFETTO SEGNALATO DAL TITOLARE (3/12/2026): «lo strumento Testo non permette di modificare il
+    # testo all'interno». Qui il dialog APRE e chiede il testo, ma la risposta viene buttata via: a
+    # schermo resta 'Testo' e nel JSONB pure. E' la forma esatta del reclamo, congelata come manomissione,
+    # ed e' la ragione per cui la PARTE C4 esiste. Rossa la meta' "il testo arriva", VERDE la nascita (che
+    # scrive `el.text(nuovoTesto)` in placeElement, un pezzo di codice diverso) e verde il dialog che apre
+    s = open(f, encoding='utf-8').read()
+    vecchio = "function applicaTesto(nodo,testo){\n    nodo.text(testo);"
+    if s.count(vecchio) != 1: print(f"  BLOCCATO: {s.count(vecchio)} occorrenze di applicaTesto (atteso 1)"); sys.exit(3)
+    scrivi(f, s.replace(vecchio, "function applicaTesto(nodo,testo){\n    // MUTATO: la risposta del dialog viene buttata via"))
+    print("  mutato il testo: il dialog apre ma la risposta non arriva al nodo (il difetto segnalato)")
+
+elif modo == 'testo-senza-gesto':
+    # l'altro mezzo: il nodo creato dalla palette non aggancia il doppio tap. `loadElement` lo aggancia
+    # ancora, quindi il testo SALVATO resta modificabile e solo quello NUOVO non lo e' -- il tipo di
+    # meta' che si rompe quando la guardia viene messa in un punto e non nell'altro
+    s = open(f, encoding='utf-8').read()
+    vecchio = "abilitaEditTesto(t);return t}"
+    if s.count(vecchio) != 1: print(f"  BLOCCATO: {s.count(vecchio)} occorrenze dell'aggancio in createTextEl (atteso 1)"); sys.exit(3)
+    scrivi(f, s.replace(vecchio, "return t}"))
+    print("  mutato il gesto: il testo appena creato non ha il doppio tap, quello caricato si'")
 PY
     [ $? -ne 0 ] && exit 3
     [ "$(h "$F")" != "$ORIG" ] || [ "$(h "$A")" != "$ORIG_A" ] || {

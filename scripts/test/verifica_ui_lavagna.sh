@@ -45,7 +45,10 @@ SSH="ssh -i $HOME/.ssh/id_ed25519_dev -o ConnectTimeout=15 root@192.168.178.133"
 q() { $SSH "docker exec -i \$(docker ps -qf name=db) psql -U registro_user -d registro -tA -f -" <<< "$1" 2>&1 | tr -d '\r'; }
 CAT="${CAT:-19}"
 MESE_PROVA="${THOF_LAVAGNA_MESE:-2027-02}"
-STRUMENTI_ATTESI=23   # gli strumenti della palette: il disegno completo che deve arrivare a terra
+# Pavimento sul numero di elementi che devono arrivare nel JSONB: 23 strumenti della palette + l'oggetto
+# piazzato dal click della PARTE E. Non e' un numero decorativo: e' `ckmin`, quindi finche' stava a 23 il
+# tratto della penna (il 24esimo) poteva perdersi nel salvataggio senza che nessuno se ne accorgesse
+STRUMENTI_ATTESI=24
 
 if [ ! -x "$CHROME" ]; then echo "serve Google Chrome ($CHROME). Sovrascrivibile con CHROME=/percorso/chrome"; exit 1; fi
 if ! command -v node >/dev/null 2>&1; then echo "serve node"; exit 1; fi

@@ -69,6 +69,33 @@ let ws, nextId = 1
 const pending = new Map()
 const erroriConsole = []
 const dialoghi = []
+// Il tipo di ogni dialog nativo (`alert`/`confirm`/`prompt`): serve per distinguere "la lavagna ha chiesto
+// una conferma" da "la lavagna ha chiesto un testo", che nel log si somigliano
+const dialoghiTipo = []
+// Cosa risponde il collettore CDP a un `window.prompt` della lavagna. `{testo}` = digita quello;
+// `{annulla}` = premi Annulla; `null` = rispondi il DEFAULT della lavagna (vedi sotto). Serve perche'
+// lo strumento Testo chiede il testo con un dialog nativo, e un test che non sa cosa risponde a quel
+// dialog non puo' asserire cosa finisce nel disegno
+let rispostaPrompt = null
+// Il campo di un `prompt` reale arriva GIA' COMPILATO con il valore passato come secondo argomento, e
+// il CDP non lo espone nell'evento `javascriptDialogOpening`. Rispondere `accept:true` SENZA
+// `promptText` non significa "lascia decidere a Chrome": fa rispondere la STRINGA VUOTA. Misurato il
+// 3/12/2026: con la modifica del testo a posto, la PARTE C perdeva l'elemento `text` (22 elementi,
+// "di tipo text: 0") perche' il campo restava vuoto e la lavagna giustamente non crea un oggetto
+// invisibile. Quindi il campo si compila SEMPRE, e con il default CHE LA LAVAGNA STESSA DICHIARA nel
+// suo sorgente -- non con 'Testo' scritto qui, che resterebbe verde anche se la lavagna cambiasse il
+// proprio default o smettesse di precompilare il campo
+function leggiDefaultPrompt() {
+  const src = fs.readFileSync(F_LAVAGNA, 'utf8')
+  const m = /var TESTO_DEFAULT='([^']*)'/.exec(src)
+  if (!m) { console.error('ARNENSE DIFETTOSO: TESTO_DEFAULT non trovato in lavagna-20250702.html: il collettore non puo\' compilare il campo del prompt alla cieca'); process.exit(2) }
+  if (!/window\.prompt\([^;]*,\s*cur\)/.test(src)) {
+    console.error('ARNENSE DIFETTOSO: il window.prompt della lavagna non precompila il campo col testo attuale del nodo');
+    process.exit(2)
+  }
+  return m[1]
+}
+const DEFAULT_PROMPT = leggiDefaultPrompt()
 const risultati = []
 
 function ck(nome, reale, atteso) {
@@ -118,6 +145,21 @@ async function trascinaReale(x1, y1, x2, y2) {
   await mouse('mouseReleased', x2, y2)
   await sleep(320)
 }
+// Il DOPPIO click vero. Due `clickReale` di fila non bastano: ognuna riparte da clickCount 1 e Chrome
+// sintetizza il `dblclick` nativo solo alla release con clickCount 2, che e' l'evento da cui Konva fa
+// nascere `dblclick` (e `dbltap` per il touch). `el.click()` poi non e' un gesto utente reale
+async function doppioClickReale(x, y) {
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(x), y: Math.round(y) })
+  for (const cc of [1, 2]) {
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: Math.round(x), y: Math.round(y),
+      button: 'left', clickCount: cc, buttons: 1 })
+    await sleep(45)
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: Math.round(x), y: Math.round(y),
+      button: 'left', clickCount: cc, buttons: 0 })
+    await sleep(45)
+  }
+  await sleep(320)
+}
 
 // ───────────────────────── PARTE A ─────────────────────────
 // Le TRE catene a confronto, dal solo sorgente. E' l'asserzione che manca quando "la lavagna si
@@ -148,10 +190,11 @@ function analizzaStatica() {
 
   console.log('--- A. le tre catene dello stesso tipo, a confronto (dal solo sorgente) ---')
   ckVero('la palette della lavagna e\' stata trovata', palette.length >= 20, `${palette.length} strumenti`)
-  // 22 dal 25/11/2026: tolto il pulsante "Giocatore" su richiesta del titolare («sostituisci Giocatore con
-  // Fratinato, Fratinato lo puo anche togliere»). Il TIPO `player` resta nelle quattro serializzazioni --
-  // sono gli strumenti della palette a essere 22, non i tipi disegnabili
-  ck('la palette ha gli strumenti attesi', palette.length, 22)
+  // 23 dal 3/12/2026: aggiunto il pulsante "Penna" (tratto a mano libera). Prima 22 dal 25/11/2026, quando
+  // fu tolto il pulsante "Giocatore" su richiesta del titolare («sostituisci Giocatore con Fratinato,
+  // Fratinato lo puo anche togliere»). Il TIPO `player` resta nelle quattro serializzazioni -- sono gli
+  // strumenti della palette a essere 23, non i tipi disegnabili (che sono 24: player senza pulsante + free)
+  ck('la palette ha gli strumenti attesi', palette.length, 23)
   for (const [nome, k] of Object.entries(S)) {
     ckVero(`righe di codice diramato per tipo in ${nome}`, k.size > 15, `${k.size} tipi`)
   }
@@ -232,7 +275,16 @@ function analizzaStatica() {
       // successo al secondo run di questo test). Rispondere qui permette anche di ASSERIRE il testo
       if (m.method === 'Page.javascriptDialogOpening') {
         dialoghi.push(m.params.message)
-        send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {})
+        dialoghiTipo.push(m.params.type)
+        // `prompt` ha una terza cosa da rispondere: il TESTO. E `accept:true` SENZA `promptText` NON
+        // lascia decidere al browser: risponde la stringa vuota (misurato, vedi DEFAULT_PROMPT)
+        const p = { accept: true }
+        if (m.params.type === 'prompt') {
+          if (rispostaPrompt && rispostaPrompt.annulla) p.accept = false
+          else if (rispostaPrompt && typeof rispostaPrompt.testo === 'string') p.promptText = rispostaPrompt.testo
+          else p.promptText = DEFAULT_PROMPT
+        }
+        send('Page.handleJavaScriptDialog', p).catch(() => {})
       }
       if (m.id && pending.has(m.id)) {
         const p = pending.get(m.id); pending.delete(m.id)
@@ -464,6 +516,37 @@ function analizzaStatica() {
       const r = c.getBoundingClientRect();
       return {x: fr.x + r.x + r.width*${fx}, y: fr.y + r.y + r.height*${fy}};`)
   }
+  // Il gesto della PENNA a mano libera. Non e' il trascinamento delle frecce (quelle hanno DUE capi, qui
+  // i punti sono N) e non e' un click: la lavagna campiona i movimenti a distanza minima di 6 px e poi
+  // semplifica con Ramer-Douglas-Pucker, quindi un gesto RETTILINEO verrebbe ridotto ai due capi e il
+  // test misurerebbe un segmento, non un tratto -- verde su tutto mentre il mister vede una riga storta.
+  // Da qui lo zig-zag a quattro vertici: sono cio' che rende `points` piu' lungo di quattro numeri, e
+  // quindi rende l'asserzione sulla curva un discriminatore invece di un conteggio
+  async function disegnaTrattoReale(fx, fy) {
+    const VERTICI = [[0, 0], [0.075, 0.045], [0.02, 0.095], [0.1, 0.13], [0.045, 0.175]]
+    const capi = []
+    for (const [dx, dy] of VERTICI) {
+      const p = await puntoCampo(fx + dx, fy + dy)
+      if (!p) return {ok: false, perche: 'il campo non ha misura in questo punto'}
+      capi.push(p)
+    }
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(capi[0].x), y: Math.round(capi[0].y) })
+    await mouse('mousePressed', capi[0].x, capi[0].y)
+    for (let s = 0; s + 1 < capi.length; s++) {
+      // sotto-campioni: ogni passo deve restare SOPRA la soglia di campionamento della lavagna (6 px),
+      // perche' un passo piu' corto la lavagna lo scarta come tremito del dito e il tratto non nasce
+      const SUB = 3
+      for (let i = 1; i <= SUB; i++) {
+        const t = i / SUB
+        await mouse('mouseMoved', capi[s].x + (capi[s + 1].x - capi[s].x) * t,
+                    capi[s].y + (capi[s + 1].y - capi[s].y) * t)
+        await sleep(22)
+      }
+    }
+    await mouse('mouseReleased', capi[capi.length - 1].x, capi[capi.length - 1].y)
+    await sleep(360)
+    return {ok: true}
+  }
   // Il conteggio dei messaggi elementsUpdated fa leggere SOLO la risposta a una richiesta appena
   // fatta. Il filtro su e.source e' indispensabile: con piu' lavagne montate, le altre rispondono allo
   // stesso tipo di messaggio e leggerebbero loro al posto della card attiva
@@ -528,7 +611,7 @@ function analizzaStatica() {
   // singolo le lascerebbe rossi per colpa del test
   console.log('\n--- C. piazza ogni strumento e leggi cosa nasce ---')
   const LINEE = ['pass', 'dribble', 'wallpass', 'shot', 'movement', 'line']
-  const nTot = palette.length
+  let nTot = palette.length   // si aggiorna dopo C4: vedi il blocco "IL CONTEGGIO ATTESO DA QUI IN POI"
   for (let i = 0; i < nTot; i++) {
     const t = palette[i]
     const btn = await puntoNellIframe(`.tool-btn[title="${t.label}"]`)
@@ -539,7 +622,24 @@ function analizzaStatica() {
     const fx = 0.16 + (i % 6) * 0.13, fy = 0.20 + Math.floor(i / 6) * 0.16
     const p1 = await puntoCampo(fx, fy)
     if (!p1) { ckVero(`${t.type}: il campo e' cliccabile`, false, 'canvasWrap senza misura'); continue }
-    if (LINEE.includes(t.type)) {
+    if (t.type === 'free') {
+      // la penna NON e' una linea a due capi: ha il suo gesto (disegnaTrattoReale). Trascinarla come una
+      // freccia la farebbe nascere come un segmento, e il test sarebbe verde su un difetto. Come per
+      // `piazzaUnOggetto`, se il dito cade sopra un oggetto gia' presente il mousedown non arriva al
+      // campo e non nasce niente: si riprova su un altro quadrante, perche' un rosso qui deve dire
+      // "la penna non disegna", non "il test ha premuto sopra un cono"
+      let nati = 0, tentativi = 0
+      for (const [dx, dy] of [[0, 0], [-0.22, 0.16], [0.14, -0.24]]) {
+        const g = await disegnaTrattoReale(Math.max(0.06, fx + dx), Math.max(0.06, fy + dy))
+        if (!g.ok) { ckVero(`${t.type}: il gesto della penna e' partito`, false, g.perche); break }
+        tentativi++
+        const els = await leggiElementi()
+        nati = (els || []).filter(e => e.tipo === 'free').length
+        if (nati >= 1) break
+      }
+      ckVero(`${t.type}: il gesto della penna ha disegnato un tratto`, nati >= 1,
+        `${nati} elementi di tipo free, ${tentativi} tentativi`)
+    } else if (LINEE.includes(t.type)) {
       const p2 = await puntoCampo(Math.min(fx + 0.11, 0.95), Math.min(fy + 0.07, 0.95))
       await trascinaReale(p1.x, p1.y, p2.x, p2.y)
     } else {
@@ -559,9 +659,9 @@ function analizzaStatica() {
     ckVero(`${t.type}: la lavagna ha risposto al getElements`, (await evalJS('window.__lav.n')) > prima, 'nessuna risposta')
   }
 
-  const raccolti = await leggiElementi()
+  let raccolti = await leggiElementi()
   ckVero('la lavagna ha elementi da far viaggiare', (raccolti || []).length >= nTot, `${(raccolti || []).length} elementi`)
-  const tAttesi = perTipo(raccolti)
+  let tAttesi = perTipo(raccolti)
   ck('gli elementi piazzati sono uno per strumento', (raccolti || []).length, nTot)
 
   // ───────────────────────── PARTE C2 ─────────────────────────
@@ -617,6 +717,229 @@ function analizzaStatica() {
   const nj = nodoDi('player-jolly')
   ck('il Jolly e un ROMBO come la sua icona e come la miniatura (RegularPolygon, rotazione 0)',
     nj ? `${nj.forma}/${nj.rot_shape}` : 'nodo mancante', 'RegularPolygon/0')
+
+  // ───────────────────────── PARTE C3 ─────────────────────────
+  // La penna a mano libera (3/12/2026: l'idea, rubata a TacticalPad dopo averlo analizzato senza toccare
+  // il telefono -- motore Unity da 180 MB e progetti .pej2 CIFRATI, di loro si prende il gesto e non il
+  // codice). Un tipo NUOVO e' esattamente cio' che le quattro serializzazioni della lavagna dimenticano,
+  // e `doLoadElements` fa `if(newEl) add(newEl)`: un ramo mancato fa SPARIRE il disegno in silenzio,
+  // senza eccezioni e senza una riga in console. Qui `free` e' nominato in cinque punti scritti a mano
+  // (le DUE catene di getElements, loadElement, createLineElement, la miniatura di Allenamenti.vue) e
+  // ognuna delle cinque mancate deve accendere almeno una asserzione di questo blocco:
+  //   catena COLORE   -> `il colore del tratto e' quello della tavolozza`: senza quel ramo getElements
+  //                      mette il default '#3b82f6' e nessuno si lamenta, perche' e' un CAMPO e non un
+  //                      elemento -- il conteggio dei tipi resta giusto (e' il falso verde di sempre)
+  //   catena GEOMETRIA-> `il tratto porta piu' di due capi`: senza `points` il PDF e la miniatura
+  //                      ridisegnano un segmento tra i due estremi, a schermo e' quasi giusto
+  //   nascita         -> `un solo elemento di tipo free` (gia' in C): nessun ramo = nessun tratto
+  //   loadElement     -> la PARTE E, alla riapertura, chiede che i tipi ridipinti siano quelli salvati
+  //   miniatura       -> NON la vede nessun test col browser (il PDF non viene aperto qui): la vede la
+  //                      misura statica, `misura_serializzazioni_lavagna.py`, giro `p` della sua prova
+  console.log('\n--- C3. la penna a mano libera ---')
+  const freeEl = (raccolti || []).filter(e => e.tipo === 'free')
+  ck('dopo il gesto c\'e\' UN solo elemento di tipo free (non due, non zero)', freeEl.length, 1)
+  const free = freeEl[0]
+  if (free) {
+    ckVero('il tratto porta i suoi punti (points e\' una lista)', Array.isArray(free.points),
+      `points=${JSON.stringify(free.points)}`)
+    const pt = Array.isArray(free.points) ? free.points : []
+    ck('i punti del tratto sono una lista PIATTA di coordinate (x,y,x,y...), come li serializza `line`',
+      pt.length % 2, 0)
+    // QUESTA e' l'asserzione che lavora: un tratto rettilineo, o una semplificazione che butta via i
+    // vertici, o un ramo della geometria mancato lasciano DUE capi soli. Misurato sul pristino: 10 numeri
+    ckVero('il tratto NON e\' un segmento da due capi (la curva ha tenuto i vertici del dito)',
+      pt.length >= 6, `${pt.length / 2} punti: ${JSON.stringify(pt)}`)
+    ckVero('il tratto non e\' esploso (il tetto e\' 120 punti, e finisce nel JSONB e nel PDF)',
+      pt.length <= 240, `${pt.length / 2} punti`)
+    ckVero('ogni coordinata del tratto e\' un numero finito', pt.every(Number.isFinite),
+      JSON.stringify(pt.filter(v => !Number.isFinite(v)).slice(0, 4)))
+    ckVero('i punti del tratto stanno tutti in campo (0-100)',
+      pt.every(v => Number.isFinite(v) && v >= 0 && v <= 100),
+      JSON.stringify(pt.filter(v => !(v >= 0 && v <= 100)).slice(0, 4)))
+    // il colore: e' il campo che la lista bianca trasporta anche quando NON c'e', quindi il conteggio
+    // degli elementi non lo vede. Ambra della tavolozza, non il '#3b82f6' di default
+    ck('il colore del tratto e\' quello della tavolozza, non il default della lista bianca',
+      free.colore, '#f59e0b')
+    ckVero('il tratto ha una lunghezza sua (il campo del payload `length`)',
+      Number.isFinite(free.length) && free.length > 0, `length=${free.length}`)
+  }
+  // Il nodo Konva: `nodi` della C2 legge solo i `Group`, e il tratto e' una `Line` -- stessa lezione di
+  // `misura_pdf_lavagna.cjs`, che perdeva `text` e `line` perche' cercava i soli gruppi. La helper e'
+  // riusata dalla PARTE E: la nascita e il caricamento sono DUE pezzi di codice diversi (createFreeEl e
+  // loadElement) e la curva la rimette entrambi -- misurarla una volta sola lascerebbe meta' strada libera.
+  // Gli accessori si leggono CON GUARDIA (`typeof === 'function'`), non chiamandoli e basta: il primo
+  // giro di questo blocco e' morto con `TypeError: n.strokeLineCap is not a function`, che era un difetto
+  // VERO della lavagna (e lo ha beccato: `strokeLineCap` non esiste in Konva 9.3.22, l'accessore e'
+  // `lineCap`) ma si e' portato via anche le ~80 asserzioni che dovevano ancora girare. Un guard-rail che
+  // muore non e' un guard-rail rosso: e' un `NESSUN RIASSUNTO (test rotto)`, e il rosso giusto si perde
+  // sotto il rumore. Ora un accessor che non c'e' diventa `__niente_<nome>`, rosso su UNA riga che lo nomina
+  const leggiNodoFree = async () => await inIframe(`
+    const K = w.Konva;
+    if (!K || !K.stages || !K.stages.length) return {__nokonva: true};
+    const l = K.stages[0].find('Line').filter(function (x) { return x.getAttr && x.getAttr('dataElement') === 'free' });
+    if (!l.length) return {__nessuno: true};
+    const n = l[0];
+    const acc = function (m) { return (n && typeof n[m] === 'function') ? String(n[m]()) : ('__niente_' + m) };
+    // getChildren E' DI Container, non di Shape: chiamarla nuda su una Line butta su un TypeError che
+    // si porta via TUTTE le asserzioni ancora da eseguire (misurato il 3/12/2026: il run moriva qui e
+    // C4/D/E/F non giravano affatto, col log che sembrava un rosso di C3). Qui si misura il fatto vero,
+    // che il nodo NON sia un Container, invece di contare figli che una Shape non puo' avere
+    const isContainer = typeof n.getChildren === 'function';
+    return {forma: n.getClassName(), stroke: acc('stroke'), tensione: (typeof n.tension === 'function' ? n.tension() : NaN),
+            spessore: (typeof n.strokeWidth === 'function' ? n.strokeWidth() : NaN),
+            capo: acc('lineCap'), giunto: acc('lineJoin'), container: isContainer,
+            figli: isContainer ? (n.getChildren() || []).length : 0,
+            npunti: (typeof n.points === 'function' && n.points() ? n.points().length : -1),
+            x: n.x(), y: n.y()};`)
+  const nodoFree = await leggiNodoFree()
+  ckVero('il nodo Konva del tratto esiste (e\' un Line con il suo dataElement)',
+    !!nodoFree && !nodoFree.__nokonva && !nodoFree.__nessuno, JSON.stringify(nodoFree))
+  if (nodoFree && !nodoFree.__nokonva && !nodoFree.__nessuno) {
+    ck('il tratto e\' una Line nuda (stessa geometria della `line`, non un Gruppo inventato)',
+      nodoFree.forma, 'Line')
+    // le due asserzioni qui sotto sono UNA COPPIA: `figli` vale 0 anche quando il nodo non e' un Container,
+    // quindi da sola sarebbe una verde-per-assenza. `container` e' il fatto misurato che la regge
+    ckVero('il nodo del tratto non e\' un Container (una Line nuda: nessuna testa di freccia fra i figli)',
+      nodoFree.container === false, `il nodo e' un ${nodoFree.forma} Container con ${nodoFree.figli} figli`)
+    ck('il nodo del tratto non ha figli', nodoFree.figli, 0)
+    // la tensione e' cio' che distingue il tratto dalla linea: se il ramo di loadElement o quello di
+    // nascita la dimenticano, a schermo il tratto diventa spezzato e nessuna serializzazione se ne accorge
+    ckVero('il tratto e\' addolcito dalla curva (tension > 0)', nodoFree.tensione > 0, `tension=${nodoFree.tensione}`)
+    ck('le estremita\' del tratto sono arrotondate', nodoFree.capo, 'round')
+    // `lineJoin`, non `strokeLineJoin`: in Konva 9.3.22 i due nomi con `stroke` davanti NON esistono
+    // (zero occorrenze nel build servito) e il contesto legge `attrs.lineCap`/`attrs.lineJoin`. Mettere
+    // il nome sbagliato nel costruttore non da' nessun errore: imposta due attributi che nessuno legge,
+    // e il tratto resta con gli spigoli a `butt` mentre il codice racconta "round". Misurato, non dedotto
+    ck('gli incastri del tratto sono arrotondati (lineJoin, non il nome con stroke davanti)',
+      nodoFree.giunto, 'round')
+    ck('il nodo del tratto ha lo stesso colore che viene serializzato', nodoFree.stroke, free.colore)
+    ck('il nodo del tratto ha tanti punti quanti ne serializza getElements', nodoFree.npunti,
+      (free.points || []).length)
+  }
+
+  // ───────────────────────── PARTE C4 ─────────────────────────
+  // Lo strumento Testo (titolare, 3/12/2026: «lo strumento Testo non permette di modificare il testo
+  // all'interno»). Il testo VIAGGIAVA: `getElements` serializza child.text(), `loadElement` lo rimette,
+  // la miniatura lo dipinge, `text` e' nella lista bianca. Quello che non esisteva era un PERCORSO per
+  // cambiarlo -- `createTextEl` scriveva la stringa 'Testo' e nessuno la toccava piu'.
+  // Per questo qui NON si conta "l'elemento text esiste" (lo fa gia' la PARTE C, ed era VERDE anche col
+  // difetto): si misura che la risposta del dialog arrivi DENTRO il nodo, e che le tre strade che la
+  // devono bloccare non la lascino passare. Ciascun giro nomina la propria asserzione
+  console.log('\n--- C4. lo strumento Testo ---')
+  let testiAggiunti = 0
+  const nTextPrima = ((raccolti || []).filter(e => e.tipo === 'text')).length
+  ck('la PARTE C ha piazzato UN solo testo', nTextPrima, 1)
+
+  async function premiStrumento(label) {
+    const b = await puntoNellIframe(`.tool-btn[title="${label}"]`)
+    if (!b) return false
+    await clickReale(b.x, b.y); await sleep(220)
+    return true
+  }
+  async function puntoNodoText(indice) {
+    // la posizione si rilegge OGNI volta: dopo la modifica il testo e' piu' lungo, il nodo si allarga
+    // verso destra e il centro di prima puo' non cadere piu' sopra il tratto di inchiostro
+    return await inIframe(`const K = w.Konva; if (!K || !K.stages || !K.stages.length) return null;
+      const l = K.stages[0].find('Text').filter(function (x) { return x.getAttr && x.getAttr('dataElement') === 'text' });
+      const n = l[${indice}]; if (!n) return null;
+      const pos = n.getAbsolutePosition();
+      const cont = n.getStage().container().getBoundingClientRect();
+      return {x: fr.x + cont.x + pos.x + (n.width() * n.scaleX()) / 2,
+              y: fr.y + cont.y + pos.y + (n.height() * n.scaleY()) / 2,
+              testo: (typeof n.text === 'function' ? n.text() : null)};`)
+  }
+  const testoDi = async () => (((await leggiElementi()) || []).filter(e => e.tipo === 'text')[0] || {}).text
+
+  const nodoT = await puntoNodoText(0)
+  ckVero('il nodo Konva del testo esiste e ha una posizione leggibile', !!nodoT && !nodoT.__noiframe,
+    JSON.stringify(nodoT))
+  if (nodoT) {
+    // DEFAULT_PROMPT viene letto dal sorgente della lavagna (vedi sopra): se un giorno il default cambia,
+    // questa asserzione lo segue invece di rompersi, e il campo del dialog e' compilato come lo vedrebbe
+    // il mister con un dito vero
+    ck('alla nascita il testo e\' quello che la lavagna mette nel campo del prompt', nodoT.testo, DEFAULT_PROMPT)
+    ckVero('e non e\' vuoto (un Text senza testo e\' invisibile ma resta nel JSONB, nel PDF e nella miniatura)',
+      !!nodoT.testo, JSON.stringify(nodoT.testo))
+
+    // 1) LA MODIFICA: doppio click con Seleziona attivo e risposta digitata dal collettore. E' il gesto
+    //    che il mister non poteva fare
+    if (!await premiStrumento('Seleziona')) ckVero('Seleziona e\' cliccabile', false, 'pulsante non trovato')
+    const dPrima = dialoghi.length
+    rispostaPrompt = { testo: 'Pressing alto' }
+    const n1 = await puntoNodoText(0)
+    await doppioClickReale(n1.x, n1.y)
+    ckVero('il doppio click su un testo apre un dialog di TIPO prompt (non una conferma: con una conferma '
+      + 'il testo non si potrebbe scrivere)',
+      dialoghi.length > dPrima && /testo/i.test(dialoghi.slice(dPrima).join(' '))
+        && dialoghiTipo.slice(dPrima).includes('prompt'),
+      `${dialoghi.length - dPrima} dialoghi [${dialoghiTipo.slice(dPrima).join(',')}]: '${dialoghi.slice(dPrima).join(' | ')}'`)
+    ck('il testo scritto dal dialog arriva nell\'elemento serializzato', await testoDi(), 'Pressing alto')
+    const n1b = await puntoNodoText(0)
+    ck('e arriva anche al nodo Konva (quello che il mister guarda)', n1b ? n1b.testo : null, 'Pressing alto')
+
+    // 2) ANNULLA non deve toccare niente
+    const dPrima2 = dialoghi.length
+    rispostaPrompt = { annulla: true }
+    const n2 = await puntoNodoText(0)
+    await doppioClickReale(n2.x, n2.y)
+    ckVero('Annulla apre comunque il dialog (il gesto non si e\' rotto)', dialoghi.length > dPrima2,
+      'nessun dialog: il doppio click non arriva piu\' al nodo')
+    ck('Annulla lascia il testo com\'era', await testoDi(), 'Pressing alto')
+
+    // 3) TESTO VUOTO: un Text senza testo e' un oggetto INVISIBILE che resta nel JSONB, nel PDF e nella
+    //    miniatura. E' la stessa classe del "disegno che non si vede ma c'e'" che questo file combatte
+    rispostaPrompt = { testo: '   ' }
+    const n3 = await puntoNodoText(0)
+    await doppioClickReale(n3.x, n3.y)
+    ck('un testo vuoto NON sostituisce quello buono', await testoDi(), 'Pressing alto')
+    ck('e non aggiunge niente alla lavagna',
+      ((await leggiElementi()) || []).filter(e => e.tipo === 'text').length, 1)
+
+    // 4) NASCITA con Annulla: nessun oggetto creato. Con il difetto di prima questo giro sarebbe VERDE
+    //    per il motivo sbagliato (l'elemento nasceva comunque, con 'Testo'): per questo sotto si chiede
+    //    anche che il totale non si muova
+    const nTotPrima = ((await leggiElementi()) || []).length
+    if (!await premiStrumento('Testo')) ckVero('Testo e\' cliccabile', false, 'pulsante non trovato')
+    rispostaPrompt = { annulla: true }
+    for (const [px, py] of [[0.5, 0.9], [0.34, 0.9], [0.66, 0.9]]) {
+      const p = await puntoCampo(px, py)
+      if (!p) { ckVero('il campo e\' cliccabile in basso', false, 'canvasWrap senza misura'); break }
+      await clickReale(p.x, p.y); await sleep(320)
+    }
+    ck('un testo annullato alla nascita NON crea un oggetto invisibile',
+      ((await leggiElementi()) || []).filter(e => e.tipo === 'text').length, 1)
+    ck('e il totale degli elementi non si muove', ((await leggiElementi()) || []).length, nTotPrima)
+
+    // 5) NASCITA con testo digitato: l'elemento nasce e porta QUEL testo, non 'Testo'
+    rispostaPrompt = { testo: 'Rondo 4 contro 2' }
+    let nati = 0
+    for (const [px, py] of [[0.5, 0.9], [0.34, 0.9], [0.66, 0.9]]) {
+      const p = await puntoCampo(px, py)
+      if (!p) break
+      await clickReale(p.x, p.y); await sleep(340)
+      nati = ((await leggiElementi()) || []).filter(e => e.tipo === 'text').length
+      if (nati >= 2) break
+    }
+    ck('il testo digitato alla nascita crea l\'elemento', nati, 2)
+    if (nati >= 2) testiAggiunti = 1
+    const testiOra = ((await leggiElementi()) || []).filter(e => e.tipo === 'text').map(e => e.text)
+    ck('e nessuno dei due porta la stringa di default', testiOra.filter(t => t === 'Testo').length, 0)
+    ckVero('il testo nuovo e\' quello digitato, non un default', testiOra.includes('Rondo 4 contro 2'),
+      JSON.stringify(testiOra))
+  }
+  rispostaPrompt = null
+  await premiStrumento('Seleziona')
+
+  // ───────────────────────── IL CONTEGGIO ATTESO DA QUI IN POI ─────────────────────────
+  // C4 ha piazzato UN testo in piu' (per misurare che la risposta del dialog arrivi nell'elemento). Le
+  // asserzioni di D ed E non possono restare ancorate a `palette.length`: non perche' il test "debba
+  // tornare", ma perche' cio' che D ed E confrontano e' LO SCHERMO con LA TERRA, e lo schermo in questo
+  // momento ha 24 oggetti. Rileggerlo qui vale piu' di un +1 scritto a mano: se C4 smettesse di piazzare
+  // il testo il numero scende da solo, e l'asserzione qui sotto dice quando il conto non torna
+  const schermoDopoC4 = (await leggiElementi()) || []
+  ck('dopo C4 la lavagna ha gli elementi della palette piu\' quelli di C4',
+    schermoDopoC4.length, nTot + testiAggiunti)
+  if (schermoDopoC4.length) { raccolti = schermoDopoC4; tAttesi = perTipo(raccolti); nTot = schermoDopoC4.length }
 
   // ───────────────────────── PARTE D ─────────────────────────
   // Il salvataggio automatico: addEsercizio/updateElementi fanno markDirty + debouncedSave (800 ms),
@@ -704,6 +1027,8 @@ function analizzaStatica() {
   await riascolta()
   await sleep(900)
   const ridipinti = await leggiElementi()
+  // `nTot` e' lo schermo riletto dopo C4 (blocco "IL CONTEGGIO ATTESO DA QUI IN POI"): qui si chiede che
+  // il ridipinto sia tanto quanto il salvato, non un numero di palette scritto a mano
   ck('alla riapertura gli elementi ridipinti sono tanti quanti salvati', (ridipinti || []).length, nTot)
   const tRidipinti = perTipo(ridipinti)
   const persiRiaprendo = Object.keys(tAttesi).filter(t => (tRidipinti[t] || 0) !== tAttesi[t])
@@ -714,6 +1039,26 @@ function analizzaStatica() {
   }
   const fuoriRiapertura = (ridipinti || []).filter(e => !Number.isFinite(e.x) || e.x < 0 || e.x > 100 || !Number.isFinite(e.y) || e.y < 0 || e.y > 100)
   ck('le coordinate sopravvivono alla riapertura restando in campo', fuoriRiapertura.length, 0)
+
+  // Il tratto, dopo il giro del mister. `loadElement` ha un ramo suo per `free` (riga ~622 della lavagna)
+  // che rimette tensione, spessore e estremita' arrotondate: dimenticarlo NON toglie niente dalla
+  // serializzazione -- i punti, il colore e il tipo restano giusti, e il conteggio degli elementi sopra
+  // resta verde. A schermo pero' il tratto torna SPEZZATO, ed e' l'unica cosa che il mister guarda. Nessun
+  // controllo sul sorgente lo vede: si misura sul nodo Konva reso dal browser (giro `penna-carico`)
+  const freeRiaperto = (ridipinti || []).filter(e => e.tipo === 'free')
+  ck('alla riapertura il tratto c\'e\' ancora (loadElement lo riconosce)', freeRiaperto.length, 1)
+  const nodoFree2 = await leggiNodoFree()
+  if (nodoFree2 && !nodoFree2.__nokonva && !nodoFree2.__nessuno) {
+    ckVero('dopo la riapertura il tratto e\' ancora addolcito (tension > 0)', nodoFree2.tensione > 0,
+      `tension=${nodoFree2.tensione}`)
+    ck('dopo la riapertura le estremita\' restano arrotondate', nodoFree2.capo, 'round')
+    ck('dopo la riapertura lo spessore e\' quello del tratto, non quello di una `line`',
+      nodoFree2.spessore, nodoFree ? nodoFree.spessore : -1)
+    ck('dopo la riapertura il nodo ha gli stessi punti di prima', nodoFree2.npunti,
+      nodoFree ? nodoFree.npunti : -1)
+  } else {
+    ckVero('dopo la riapertura il nodo Konva del tratto e\' leggibile', false, JSON.stringify(nodoFree2))
+  }
 
   // ───────────────────────── PARTE F ─────────────────────────
   // loadElements sintetico, sulla lavagna di un SECONDO esercizio (pulita). Serve perche' E misura il
