@@ -72,30 +72,21 @@ const dialoghi = []
 // Il tipo di ogni dialog nativo (`alert`/`confirm`/`prompt`): serve per distinguere "la lavagna ha chiesto
 // una conferma" da "la lavagna ha chiesto un testo", che nel log si somigliano
 const dialoghiTipo = []
-// Cosa risponde il collettore CDP a un `window.prompt` della lavagna. `{testo}` = digita quello;
-// `{annulla}` = premi Annulla; `null` = rispondi il DEFAULT della lavagna (vedi sotto). Serve perche'
-// lo strumento Testo chiede il testo con un dialog nativo, e un test che non sa cosa risponde a quel
-// dialog non puo' asserire cosa finisce nel disegno
-let rispostaPrompt = null
-// Il campo di un `prompt` reale arriva GIA' COMPILATO con il valore passato come secondo argomento, e
-// il CDP non lo espone nell'evento `javascriptDialogOpening`. Rispondere `accept:true` SENZA
-// `promptText` non significa "lascia decidere a Chrome": fa rispondere la STRINGA VUOTA. Misurato il
-// 3/12/2026: con la modifica del testo a posto, la PARTE C perdeva l'elemento `text` (22 elementi,
-// "di tipo text: 0") perche' il campo restava vuoto e la lavagna giustamente non crea un oggetto
-// invisibile. Quindi il campo si compila SEMPRE, e con il default CHE LA LAVAGNA STESSA DICHIARA nel
-// suo sorgente -- non con 'Testo' scritto qui, che resterebbe verde anche se la lavagna cambiasse il
-// proprio default o smettesse di precompilare il campo
-function leggiDefaultPrompt() {
+// Il default con cui la lavagna precompila l'editor in campo, LETTO dal suo sorgente. Scritto a mano
+// qui, sarebbe verde anche il giorno che la lavagna cambia il proprio default o smette di precompilare
+// il campo -- e "precompilato col testo attuale" e' esattamente la proprieta' che il mister tocca con
+// mano: modificare una scritta non deve farla perdere
+function leggiDefaultLavagna() {
   const src = fs.readFileSync(F_LAVAGNA, 'utf8')
   const m = /var TESTO_DEFAULT='([^']*)'/.exec(src)
-  if (!m) { console.error('ARNENSE DIFETTOSO: TESTO_DEFAULT non trovato in lavagna-20250702.html: il collettore non puo\' compilare il campo del prompt alla cieca'); process.exit(2) }
-  if (!/window\.prompt\([^;]*,\s*cur\)/.test(src)) {
-    console.error('ARNENSE DIFETTOSO: il window.prompt della lavagna non precompila il campo col testo attuale del nodo');
+  if (!m) { console.error('ARNENSE DIFETTOSO: TESTO_DEFAULT non trovato in lavagna-20250702.html: il test non puo\' confrontare il campo precompilato alla cieca'); process.exit(2) }
+  if (!/ta\.value=[^;]*n\.text\(\)[^;]*TESTO_DEFAULT/.test(src)) {
+    console.error('ARNENSE DIFETTOSO: l\'editor della lavagna non precompila il campo col testo attuale del nodo');
     process.exit(2)
   }
   return m[1]
 }
-const DEFAULT_PROMPT = leggiDefaultPrompt()
+const TESTO_DEFAULT = leggiDefaultLavagna()
 const risultati = []
 
 function ck(nome, reale, atteso) {
@@ -276,15 +267,11 @@ function analizzaStatica() {
       if (m.method === 'Page.javascriptDialogOpening') {
         dialoghi.push(m.params.message)
         dialoghiTipo.push(m.params.type)
-        // `prompt` ha una terza cosa da rispondere: il TESTO. E `accept:true` SENZA `promptText` NON
-        // lascia decidere al browser: risponde la stringa vuota (misurato, vedi DEFAULT_PROMPT)
-        const p = { accept: true }
-        if (m.params.type === 'prompt') {
-          if (rispostaPrompt && rispostaPrompt.annulla) p.accept = false
-          else if (rispostaPrompt && typeof rispostaPrompt.testo === 'string') p.promptText = rispostaPrompt.testo
-          else p.promptText = DEFAULT_PROMPT
-        }
-        send('Page.handleJavaScriptDialog', p).catch(() => {})
+        // I dialoghi nativi vanno RISPOSTI, non aggirati (vedi il commento sopra). `confirm` e' quello
+        // vero della lavagna ('Cancellare tutto?'). Un `prompt` sarebbe un ritorno allo strumento Testo
+        // vecchio, aperto sopra la finestra per scrivere sei lettere: la PARTE C4 asserisce che non ce
+        // ne sono piu', quindi qui non serve compilare niente
+        send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {})
       }
       if (m.id && pending.has(m.id)) {
         const p = pending.get(m.id); pending.delete(m.id)
@@ -819,13 +806,14 @@ function analizzaStatica() {
 
   // ───────────────────────── PARTE C4 ─────────────────────────
   // Lo strumento Testo (titolare, 3/12/2026: «lo strumento Testo non permette di modificare il testo
-  // all'interno»). Il testo VIAGGIAVA: `getElements` serializza child.text(), `loadElement` lo rimette,
-  // la miniatura lo dipinge, `text` e' nella lista bianca. Quello che non esisteva era un PERCORSO per
-  // cambiarlo -- `createTextEl` scriveva la stringa 'Testo' e nessuno la toccava piu'.
-  // Per questo qui NON si conta "l'elemento text esiste" (lo fa gia' la PARTE C, ed era VERDE anche col
-  // difetto): si misura che la risposta del dialog arrivi DENTRO il nodo, e che le tre strade che la
-  // devono bloccare non la lascino passare. Ciascun giro nomina la propria asserzione
-  console.log('\n--- C4. lo strumento Testo ---')
+  // all'interno», e poi «invece di aprire una sandbox, non possiamo scrivere direttamente sul campo
+  // dentro la finestra?»). Il testo VIAGGIAVA: `getElements` serializza child.text(), `loadElement` lo
+  // rimette, la miniatura lo dipinge, `text` e' nella lista bianca. Quello che non esisteva era un
+  // PERCORSO per cambiarlo. Prima versione: window.prompt. Il titolare ha chiesto la scrittura IN CAMPO,
+  // quindi qui si misura proprio QUELLO: un textarea dentro #canvasWrap, precompilato, col focus, che
+  // scrive sul nodo. NON si conta "l'elemento text esiste" (lo fa la PARTE C, ed era verde anche col
+  // difetto). Ciascun giro negative nomina la propria asserzione
+  console.log('\n--- C4. lo strumento Testo (si scrive in campo, non in un dialog) ---')
   let testiAggiunti = 0
   const nTextPrima = ((raccolti || []).filter(e => e.tipo === 'text')).length
   ck('la PARTE C ha piazzato UN solo testo', nTextPrima, 1)
@@ -846,88 +834,148 @@ function analizzaStatica() {
       const cont = n.getStage().container().getBoundingClientRect();
       return {x: fr.x + cont.x + pos.x + (n.width() * n.scaleX()) / 2,
               y: fr.y + cont.y + pos.y + (n.height() * n.scaleY()) / 2,
+              // sx/sy servono per confrontare il cursore con il suo nodo: il getBoundingClientRect del
+              // textarea e' locale all'iframe, quindi qui fr.x/fr.y NON ci vanno. Sommarli due volte ha
+              // dato "editor 497,638 vs nodo 773,903" su due numeri entrambi giusti
+              sx: cont.x + pos.x, sy: cont.y + pos.y,
               testo: (typeof n.text === 'function' ? n.text() : null)};`)
   }
   const testoDi = async () => (((await leggiElementi()) || []).filter(e => e.tipo === 'text')[0] || {}).text
+  const nText = async () => (((await leggiElementi()) || []).filter(e => e.tipo === 'text')).length
+  async function statoEditor() {
+    return await inIframe(`const t = d.querySelector('.text-editor');
+      if (!t) return {__assente: true};
+      const cs = w.getComputedStyle(t);
+      const r = t.getBoundingClientRect();
+      return {tag: t.tagName, nelWrap: !!(t.parentNode && t.parentNode.id === 'canvasWrap'),
+              aperto: t.style.display !== 'none', valore: t.value, focalizzato: (d.activeElement === t),
+              font: cs.fontSize + ' ' + cs.fontFamily,
+              x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width)};`)
+  }
+  // Input.insertText scrive NEL campo focalizzato, come una tastiera vera. Impostare t.value a mano
+  // sarebbe verde anche con l'editor rotto da un'altra parte, e non proverebbe ne' che il focus c'e'
+  // ne' che e' QUEL campo a ricevere i tasti
+  async function digitaNelCampo(testo) {
+    await send('Input.insertText', { text: testo }); await sleep(200)
+  }
+  async function premiTasto(k) {
+    const codice = (k === 'Enter') ? 'Enter' : 'Escape'
+    const vk = (k === 'Enter') ? 13 : 27
+    const base = { key: k, code: codice, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }
+    await send('Input.dispatchKeyEvent', Object.assign({ type: 'keyDown' }, base))
+    await send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base))
+    await sleep(300)
+  }
+
+  // ── 0) com'e' fatto l'editor, e dove sta ──
+  // Qui NON si asserisce che sia chiuso: la PARTE C ha appena piazzato un testo con lo strumento Testo,
+  // e da cos'è aperto per costruzione (il cursore si apre alla nascita). "Chiuso" si misura in fondo al
+  // giro, dopo l'ultima chiusura, dove ha un significato
+  const editor = await statoEditor()
+  ckVero('l\'editor in campo ESISTE (un textarea nella lavagna, non un dialog della finestra)',
+    !!editor && !editor.__assente && !editor.__noiframe && editor.tag === 'TEXTAREA', JSON.stringify(editor))
+  ck('ed e\' dentro #canvasWrap, lo stesso contenitore dello stage (per questo le sue coordinate sono quelle del campo)',
+    editor ? editor.nelWrap : null, true)
+  ck('e scrive alla stessa misura di Konva.Text({fontSize:16}) di createTextEl',
+    editor ? editor.font : null, '16px Arial')
+  ck('nessun dialog nativo di tipo prompt apre piu\' sulla lavagna',
+    dialoghiTipo.filter(t => t === 'prompt').length, 0)
 
   const nodoT = await puntoNodoText(0)
   ckVero('il nodo Konva del testo esiste e ha una posizione leggibile', !!nodoT && !nodoT.__noiframe,
     JSON.stringify(nodoT))
   if (nodoT) {
-    // DEFAULT_PROMPT viene letto dal sorgente della lavagna (vedi sopra): se un giorno il default cambia,
-    // questa asserzione lo segue invece di rompersi, e il campo del dialog e' compilato come lo vedrebbe
-    // il mister con un dito vero
-    ck('alla nascita il testo e\' quello che la lavagna mette nel campo del prompt', nodoT.testo, DEFAULT_PROMPT)
-    ckVero('e non e\' vuoto (un Text senza testo e\' invisibile ma resta nel JSONB, nel PDF e nella miniatura)',
-      !!nodoT.testo, JSON.stringify(nodoT.testo))
-
-    // 1) LA MODIFICA: doppio click con Seleziona attivo e risposta digitata dal collettore. E' il gesto
-    //    che il mister non poteva fare
+    // ── 1) LA MODIFICA: doppio tap con Seleziona, si scrive in campo ──
     if (!await premiStrumento('Seleziona')) ckVero('Seleziona e\' cliccabile', false, 'pulsante non trovato')
-    const dPrima = dialoghi.length
-    rispostaPrompt = { testo: 'Pressing alto' }
+    // il click sulla toolbar spegne il cursore lasciato aperto dalla PARTE C: e' il gesto con cui il
+    // mister conferma senza premere Invio, e serve anche perche' il doppio tap sotto non verrebbe
+    // ascoltato affatto (il gestore esce se l'editor e' gia' aperto)
+    const e0 = await statoEditor()
+    ck('un click fuori dal campo chiude il cursore', e0 ? e0.aperto : null, false)
     const n1 = await puntoNodoText(0)
     await doppioClickReale(n1.x, n1.y)
-    ckVero('il doppio click su un testo apre un dialog di TIPO prompt (non una conferma: con una conferma '
-      + 'il testo non si potrebbe scrivere)',
-      dialoghi.length > dPrima && /testo/i.test(dialoghi.slice(dPrima).join(' '))
-        && dialoghiTipo.slice(dPrima).includes('prompt'),
-      `${dialoghi.length - dPrima} dialoghi [${dialoghiTipo.slice(dPrima).join(',')}]: '${dialoghi.slice(dPrima).join(' | ')}'`)
-    ck('il testo scritto dal dialog arriva nell\'elemento serializzato', await testoDi(), 'Pressing alto')
+    const e1 = await statoEditor()
+    ckVero('il doppio tap con Seleziona apre l\'editor IN CAMPO sul testo', !!e1 && e1.aperto === true,
+      JSON.stringify(e1))
+    ck('il campo si apre PRECOMPILATO col testo attuale (non vuoto)', e1 ? e1.valore : null, TESTO_DEFAULT)
+    ckVero('e il focus e\' sul campo (senza focus la tastiera non esce, e sul telefono non si scrive)',
+      !!e1 && e1.focalizzato === true, JSON.stringify(e1))
+    await digitaNelCampo('Pressing alto')
+    await premiTasto('Enter')
+    ck('il testo scritto in campo arriva nell\'elemento serializzato', await testoDi(), 'Pressing alto')
     const n1b = await puntoNodoText(0)
-    ck('e arriva anche al nodo Konva (quello che il mister guarda)', n1b ? n1b.testo : null, 'Pressing alto')
+    ck('arriva anche al nodo Konva (quello che il mister guarda)', n1b ? n1b.testo : null, 'Pressing alto')
 
-    // 2) ANNULLA non deve toccare niente
-    const dPrima2 = dialoghi.length
-    rispostaPrompt = { annulla: true }
+    // ── 2) ESCAPE = Annulla: non tocca niente, ma il gesto deve esserci stato ──
     const n2 = await puntoNodoText(0)
     await doppioClickReale(n2.x, n2.y)
-    ckVero('Annulla apre comunque il dialog (il gesto non si e\' rotto)', dialoghi.length > dPrima2,
-      'nessun dialog: il doppio click non arriva piu\' al nodo')
-    ck('Annulla lascia il testo com\'era', await testoDi(), 'Pressing alto')
+    const e2 = await statoEditor()
+    ck('il campo si apre PRECOMPILATO col testo attuale (non vuoto)', e2 ? e2.valore : null, 'Pressing alto')
+    await digitaNelCampo('da buttare via')
+    await premiTasto('Escape')
+    ck('Escape lascia il testo com\'era', await testoDi(), 'Pressing alto')
 
-    // 3) TESTO VUOTO: un Text senza testo e' un oggetto INVISIBILE che resta nel JSONB, nel PDF e nella
-    //    miniatura. E' la stessa classe del "disegno che non si vede ma c'e'" che questo file combatte
-    rispostaPrompt = { testo: '   ' }
+    // ── 3) TESTO VUOTO: un Text senza testo e' un oggetto INVISIBILE che resta nel JSONB, nel PDF e
+    //        nella miniatura. Stessa classe del "disegno che non si vede ma c'e'" ──
     const n3 = await puntoNodoText(0)
     await doppioClickReale(n3.x, n3.y)
+    await digitaNelCampo('   ')
+    await premiTasto('Enter')
     ck('un testo vuoto NON sostituisce quello buono', await testoDi(), 'Pressing alto')
-    ck('e non aggiunge niente alla lavagna',
-      ((await leggiElementi()) || []).filter(e => e.tipo === 'text').length, 1)
+    ck('e non aggiunge niente alla lavagna', await nText(), 1)
 
-    // 4) NASCITA con Annulla: nessun oggetto creato. Con il difetto di prima questo giro sarebbe VERDE
-    //    per il motivo sbagliato (l'elemento nasceva comunque, con 'Testo'): per questo sotto si chiede
-    //    anche che il totale non si muova
-    const nTotPrima = ((await leggiElementi()) || []).length
+    // ── 4) NASCITA col cursore in campo + LA CORSA del tap ──
+    //    Il pezzo che il prompt non poteva rompere: l'oggetto entra nel layer e il cursore gli si apre
+    //    sopra; la pressione che spegne l'editor MENTRE IL DITO E' SUL CAMPO e' lo stesso tap che, senza
+    //    la guardia in startDraw, piazzerebbe un SECONDO oggetto. Si prova con lo strumento Testo attivo
+    //    (con Seleziona i gestori escono prima, e l'asserzione sarebbe verde per assenza)
+    const nPrimaNascita = await nText()
     if (!await premiStrumento('Testo')) ckVero('Testo e\' cliccabile', false, 'pulsante non trovato')
-    rispostaPrompt = { annulla: true }
-    for (const [px, py] of [[0.5, 0.9], [0.34, 0.9], [0.66, 0.9]]) {
-      const p = await puntoCampo(px, py)
-      if (!p) { ckVero('il campo e\' cliccabile in basso', false, 'canvasWrap senza misura'); break }
-      await clickReale(p.x, p.y); await sleep(320)
-    }
-    ck('un testo annullato alla nascita NON crea un oggetto invisibile',
-      ((await leggiElementi()) || []).filter(e => e.tipo === 'text').length, 1)
-    ck('e il totale degli elementi non si muove', ((await leggiElementi()) || []).length, nTotPrima)
+    const pA = await puntoCampo(0.5, 0.9)
+    if (!pA) ckVero('il campo e\' cliccabile in basso', false, 'canvasWrap senza misura')
+    else {
+      await clickReale(pA.x, pA.y); await sleep(320)
+      const e3 = await statoEditor()
+      ckVero('alla nascita l\'editor e\' APERTO sul campo', !!e3 && e3.aperto === true, JSON.stringify(e3))
+      ckVero('e il focus e\' sul campo (senza focus la tastiera non esce, e sul telefono non si scrive)',
+        !!e3 && e3.focalizzato === true, JSON.stringify(e3))
+      ck('ed e\' precompilato col default della lavagna', e3 ? e3.valore : null, TESTO_DEFAULT)
+      const nodoNuovo = await puntoNodoText(1)
+      ckVero('l\'editor nasce sopra il suo nodo, non in un angolo del campo',
+        !!e3 && !!nodoNuovo && Math.abs(e3.x - nodoNuovo.sx) <= 12 && Math.abs(e3.y - nodoNuovo.sy) <= 12,
+        `editor ${e3 ? e3.x + ',' + e3.y : 'n/d'} vs nodo ${nodoNuovo ? nodoNuovo.sx + ',' + nodoNuovo.sy : 'n/d'}`)
+      await digitaNelCampo('Rondo 4 contro 2')
+      const nPrimaDelTap = await nText()
+      const pB = await puntoCampo(0.72, 0.86)
+      await clickReale(pB.x, pB.y); await sleep(380)
+      ck('il tap che spegne l\'editor NON piazza un secondo oggetto (e\' lo stesso tap)',
+        await nText(), nPrimaDelTap)
+      ck('il testo digitato alla nascita crea l\'elemento', await nText(), nPrimaNascita + 1)
+      if ((await nText()) === nPrimaNascita + 1) testiAggiunti = 1
+      const testiOra = ((await leggiElementi()) || []).filter(e => e.tipo === 'text').map(e => e.text)
+      ck('e nessuno dei due porta la stringa di default', testiOra.filter(t => t === TESTO_DEFAULT).length, 0)
+      ckVero('quello digitato, non un default', testiOra.includes('Rondo 4 contro 2'), JSON.stringify(testiOra))
 
-    // 5) NASCITA con testo digitato: l'elemento nasce e porta QUEL testo, non 'Testo'
-    rispostaPrompt = { testo: 'Rondo 4 contro 2' }
-    let nati = 0
-    for (const [px, py] of [[0.5, 0.9], [0.34, 0.9], [0.66, 0.9]]) {
-      const p = await puntoCampo(px, py)
-      if (!p) break
-      await clickReale(p.x, p.y); await sleep(340)
-      nati = ((await leggiElementi()) || []).filter(e => e.tipo === 'text').length
-      if (nati >= 2) break
+      // ── 5) NASCITA annullata: nessun oggetto invisibile ──
+      const nPrimaAnn = await nText()
+      const totPrimaAnn = ((await leggiElementi()) || []).length
+      const pC = await puntoCampo(0.34, 0.9)
+      if (pC) {
+        await clickReale(pC.x, pC.y); await sleep(320)
+        const e4 = await statoEditor()
+        ckVero('anche il secondo testo apre il cursore (il gesto non si e\' rotto)',
+          !!e4 && e4.aperto === true, JSON.stringify(e4))
+        await premiTasto('Escape')
+      }
+      // i due valori si catturano PRIMA del click: confrontare il totale con se stesso sarebbe una
+      // verde per costruzione, e 'non si muove' non significherebbe niente
+      ck('Escape alla nascita NON lascia un oggetto invisibile', await nText(), nPrimaAnn)
+      ck('e il totale degli elementi non si muove', ((await leggiElementi()) || []).length, totPrimaAnn)
+
+      const e5 = await statoEditor()
+      ck('a riposo e\' chiuso', e5 ? e5.aperto : null, false)
     }
-    ck('il testo digitato alla nascita crea l\'elemento', nati, 2)
-    if (nati >= 2) testiAggiunti = 1
-    const testiOra = ((await leggiElementi()) || []).filter(e => e.tipo === 'text').map(e => e.text)
-    ck('e nessuno dei due porta la stringa di default', testiOra.filter(t => t === 'Testo').length, 0)
-    ckVero('il testo nuovo e\' quello digitato, non un default', testiOra.includes('Rondo 4 contro 2'),
-      JSON.stringify(testiOra))
   }
-  rispostaPrompt = null
   await premiStrumento('Seleziona')
 
   // ───────────────────────── IL CONTEGGIO ATTESO DA QUI IN POI ─────────────────────────

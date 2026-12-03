@@ -26,6 +26,11 @@
     @keyframes rotateHint{0%,100%{transform:rotate(0deg)}50%{transform:rotate(90deg)}}
     .main-row{display:flex;flex:1;min-height:0}
     .canvas-wrap{flex:1;position:relative;overflow:hidden;min-height:0;min-width:0;background:#166534}
+    /* L'editor del testo STA dentro il wrap, non sopra la finestra: le sue coordinate SONO quelle del
+       campo, perche' lo stage Konva e' a 0,0 dentro lo stesso wrap (position:relative). font-size 16px e
+       Arial = Konva.Text({fontSize:16}) di createTextEl: scrivere in un corpo di carattere e vedere il
+       risultato in un altro e' il modo in cui la scritta "salta" quando confermi */
+    .text-editor{position:absolute;display:none;margin:0;padding:1px 2px;border:1px dashed #fff;background:rgba(0,0,0,0.35);color:#fff;font-family:Arial;font-size:16px;line-height:1.2;outline:none;resize:none;overflow:hidden;white-space:pre;z-index:10;border-radius:2px}
     .side-panel{width:190px;flex-shrink:0;background:#1e293b;border-left:1px solid #334155;display:flex;flex-direction:column;overflow:hidden}
     .color-picker{display:flex;flex-wrap:wrap;gap:4px;padding:7px 10px;border-bottom:1px solid #334155;flex-shrink:0}
     .color-swatch{width:20px;height:20px;border-radius:50%;border:3px solid transparent;cursor:pointer;flex-shrink:0}
@@ -1029,23 +1034,100 @@ function createBall(x,y){
   // (`getElements` serializza child.text(), `loadElement` lo rimette) ma restava 'Testo' per sempre, e
   // il mister si trovava nel documento un oggetto che dice "Testo" al posto di "Pressing alto"
   // (segnalato il 3/12/2026).
-  // Perche' window.prompt e non un input DOM posizionato sul nodo: misurato sull'APK (classes*.dex)
-  // Capacitor 8 implementa onJsPrompt -- c'e' `lambda$onJsPrompt$8/9/10` e il tipo `android.webkit
-  // .JsPromptResult` -- quindi il dialog nativo con campo di testo esce ANCHE sul telefono, e la lavagna
-  // usa gia' confirm('Cancellare tutto?') dallo stesso posto. Un input posizionato sul nodo avrebbe
-  // portato tre problemi suoi (la trasformazione campo->pixel, la tastiera che lo copre, la corsa fra il
-  // blur e i gestori mousedown di Konva) per far digitare venticinque caratteri
+  // Scelta del titolare (3/12/2026): si scrive DIRETTAMENTE SUL CAMPO, non in un dialog a parte. La prima
+  // versione usava window.prompt -- misurato nel dex dell'APK, Capacitor 8 implementa onJsPrompt, quindi
+  // il dialog nativo usciva anche sul telefono -- e funzionava, ma apriva una finestra sopra la lavagna
+  // per scrivere sei lettere. Qui l'editor e' un <textarea> dentro #canvasWrap STESSO: .canvas-wrap e'
+  // position:relative e lo stage Konva ci sta a 0,0, quindi le coordinate del nodo (getAbsolutePosition)
+  // SONO gia' le coordinate del campo -- nessuna trasformazione campo->pixel da fare, che era il primo
+  // dei tre problemi che avevo messo per iscritto contro l'input DOM. Gli altri due, chiusi cosi':
+  //   - la corsa fra il blur e i mousedown di Konva: la pressione che spegne l'editor si mangia il
+  //     PROSSIMO evento puntatore (ignoraPointerFino), cosi' lo stesso tap non piazza anche un oggetto
+  //   - la tastiera che copre il campo in basso sul telefono: NON e' misurabile da qui (nel manifest non
+  //     c'e' windowSoftInputMode e @capacitor/keyboard non e' tra le dipendenze) -- va visto sul telefono
   var TESTO_DEFAULT='Testo';
-  function chiediTesto(nodo,perNascita){
-    var cur=(nodo&&typeof nodo.text==='function')?(nodo.text()||''):'';
-    // un WebView senza prompt non deve rendere lo strumento inutilizzabile: alla nascita resta il default
-    // (come oggi), e il doppio tap per modificare continua a funzionare
-    if(typeof window.prompt!=='function')return perNascita?TESTO_DEFAULT:null;
-    var r=window.prompt(perNascita?'Testo da scrivere (doppio tap su un testo gia\' messo per modificarlo):':'Modifica il testo:',cur);
-    if(r===null||r===undefined)return null;              // Annulla: non si tocca niente
-    r=String(r).replace(/^\s+|\s+$/g,'');
-    if(!r)return null;   // vuoto: un Text senza testo e' un oggetto INVISIBILE che resta nel JSONB e nel PDF
-    return r;
+  var editorTesto=null,nodoInEdizione=null,nascitaEditor=false,ignoraPointerFino=0,editorApertoAt=0;
+  function editorAperto(){return !!(editorTesto&&editorTesto.style.display!=='none')}
+  function editorAssicurato(){
+    if(editorTesto)return editorTesto;
+    var ta=document.createElement('textarea');
+    ta.className='text-editor';ta.setAttribute('wrap','off');ta.rows=1;
+    ta.addEventListener('keydown',function(e){
+      // senza stopPropagation il keydown GLOBALE della lavagna -- Delete/Backspace cancellano l'oggetto
+      // selezionato -- si mangiava la cancellazione delle lettere: un backspace nel campo e l'oggetto
+      // spariva. E' la stessa classe del "premi un tasto e succede un'altra cosa"
+      e.stopPropagation();
+      if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();chiudiEditor(false)}
+      else if(e.key==='Escape'){e.preventDefault();chiudiEditor(true)}
+    });
+    ta.addEventListener('blur',function(){
+      // IL BLUR DEL CLICK, non del mister: il mousedown che ha PIAZZATO l'oggetto, al suo termine, sposta
+      // il focus sull'elemento cliccato. Misurato il 3/12/2026 dal guard-rail: l'editor si chiudeva da
+      // solo in fondo al click, la scritta non arrivava mai e il click successivo piazzava un secondo
+      // oggetto. Una chiusura arrivata nei primi 300 ms dall'apertura e' quella corsa, non una persona
+      if(Date.now()-editorApertoAt<300)return;
+      chiudiEditor(false);
+    });
+    wrap.appendChild(ta);
+    editorTesto=ta;return ta;
+  }
+  // La pressione che spegne l'editor MENTRE IL DITO E' SUL CAMPO non deve anche piazzare un oggetto
+  // nuovo: si cattura il pointerdown in FASE DI CATTURA sul contenitore dello stage, prima di Konva, e
+  // solo li' si arma la soppressione. Un click sulla toolbar -- che pure spegne l'editor -- NON arma
+  // niente, perche' il placement successivo e' un gesto diverso e va lasciato passare
+  stage.container().addEventListener('pointerdown',function(){
+    if(!editorAperto())return;
+    chiudiEditor(false);
+    ignoraPointerFino=Date.now()+400;
+  },true);
+  // Il mousedown che PIAZZA l'oggetto, al suo termine, sposta il focus sull'elemento cliccato: il cursore
+  // appena aperto si spegneva e sul telefono la tastiera non usciva (misurato dal guard-rail il 3/12/2026,
+  // `focalizzato:false` alla nascita). Impedire l'azione di default del mousedown e' il modo standard di
+  // tenere il focus dove sta. NON vale se il dito e' gia' sul campo: li' il focus va dato, altrimenti il
+  // mister non puo' tornare a scrivere nella stessa scritta
+  stage.container().addEventListener('mousedown',function(e){
+    if(e.target===editorTesto)return;
+    if(currentTool!=='select')e.preventDefault();
+  },true);
+  // Enter/Escape intercettati anche quando il focus NON e' sul campo (il caso qui sopra, e in generale
+  // ogni volta che il WebView se lo porta via): senza questo, Escape lasciava in campo l'oggetto che
+  // doveva distruggere -- misurato. In fase di BOBBLE, cosi' il gestore del textarea lo precede con il
+  // suo stopPropagation e non si esegue due volte
+  document.addEventListener('keydown',function(e){
+    if(!editorAperto())return;
+    if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();chiudiEditor(false)}
+    else if(e.key==='Escape'){e.preventDefault();chiudiEditor(true)}
+  });
+  function apriEditorTesto(n,perNascita){
+    if(!n)return;
+    var ta=editorAssicurato();
+    nodoInEdizione=n;nascitaEditor=!!perNascita;
+    var p=(typeof n.getAbsolutePosition==='function')?n.getAbsolutePosition()
+         :{x:(typeof n.x==='function'?n.x():0),y:(typeof n.y==='function'?n.y():0)};
+    var w=(typeof n.width==='function'?n.width():0)+28;
+    ta.style.left=Math.max(0,p.x-2)+'px';ta.style.top=Math.max(0,p.y-2)+'px';
+    ta.style.width=Math.max(90,w)+'px';
+    ta.style.color=(typeof n.fill==='function'&&n.fill())||currentColor;
+    // si precompila col testo ATTUALE: modificare una scritta non deve farla perdere (era il senso del
+    // reclamo), e alla nascita il default e' gia' li', cosi' Invio secco accetta senza digitare
+    ta.value=(typeof n.text==='function'&&(n.text()||''))||TESTO_DEFAULT;
+    ta.style.display='block';editorApertoAt=Date.now();
+    transformer.nodes([]);   // le maniglie sopra le lettere non si leggono
+    ta.focus();ta.select();
+  }
+  function chiudiEditor(annullato){
+    if(!editorAperto())return;
+    var n=nodoInEdizione,nato=nascitaEditor;
+    var v=String(editorTesto.value||'').replace(/^\s+|\s+$/g,'');
+    editorTesto.style.display='none';nodoInEdizione=null;nascitaEditor=false;
+    // la pressione che ha spento l'editor NON deve anche piazzare un oggetto nuovo: si consuma il
+    // PROSSIMO evento puntatore, e scade da solo se il blur non e' venuto da un tap
+    ignoraPointerFino=Date.now()+400;
+    if(!n)return;
+    // annullato o vuoto: alla nascita l'oggetto NON nasce (un Text senza testo e' invisibile ma resta nel
+    // JSONB, nel PDF e nella miniatura); in modifica il testo vecchio resta com'era
+    if(annullato||!v){if(nato){n.destroy();elementLayer.batchDraw();canvasModifiedAt=Date.now();sendElements()}return}
+    applicaTesto(n,v);
   }
   function applicaTesto(nodo,testo){
     nodo.text(testo);
@@ -1066,10 +1148,9 @@ function createBall(x,y){
       // con uno strumento attivo il doppio tap deve continuare a PIAZZARE un oggetto nuovo: la modifica
       // si fa con Seleziona, che e' anche il modo in cui il mister vede le maniglie attorno al testo
       if(currentTool!=='select')return;
+      if(editorAperto())return;   // un doppio tap mentre scrivi non deve riaprire nient'altro
       if(e&&e.evt&&e.evt.preventDefault)e.evt.preventDefault();
-      var nuovo=chiediTesto(n,false);
-      if(nuovo===null)return;
-      applicaTesto(n,nuovo);
+      apriEditorTesto(n,false);
     });
   }
 
@@ -1094,20 +1175,17 @@ function createBall(x,y){
     else if(currentTool==='coord')el=createCoord(x,y);
     else if(currentTool==='pole')el=createPole(x,y);
     else if(currentTool==='goal')el=createGoal(x,y);
-    else if(currentTool==='text'){
-      el=createTextEl(x,y);
-      // si chiede PRIMA di aggiungere al layer: un Text rifiutato o vuoto che resta nel layer diventa un
-      // oggetto invisibile nel JSONB (`getElements` serializza text='' e la miniatura non dipinge niente),
-      // che e' il modo in cui un disegno si popola di cose che nessuno vede
-      var nuovoTesto=chiediTesto(el,true);
-      if(nuovoTesto===null){el.destroy();el=null;return}
-      el.text(nuovoTesto);
-    }
+    else if(currentTool==='text')el=createTextEl(x,y);
+    var testoAppenaNato=(currentTool==='text'&&!!el);
     if(el){
       var fp=toField(x,y);
       el.setAttr('fieldX',fp.x);el.setAttr('fieldY',fp.y);
       elementLayer.add(el);transformer.nodes([el]);elementLayer.batchDraw();canvasModifiedAt=Date.now();sendElements()
     }
+    // L'OGGETTO ENTRA NEL LAYER SUBITO e il cursore gli si apre sopra: il mister vede DOVE sta mentre
+    // scrive (col dialog non lo vedeva che dopo). Se annulla o lascia vuoto, chiudiEditor lo distrugge e
+    // rimanda il payload -- un Text senza testo non resta nel JSONB, nel PDF e nella miniatura
+    if(testoAppenaNato)apriEditorTesto(el,true);
   }
   function createLineElement(x1,y1,x2,y2){
     var el;
@@ -1152,6 +1230,10 @@ function createBall(x,y){
   // Sono due perche' il click puo' cadere su un rettangolo del campo o fuori da esso, e Konva assegna
   // l'evento a chi lo riceve.
   function startDraw(pos){
+    // mentre scrivi un testo nessun gesto deve partire, e la pressione che ha SPENTO l'editor non deve
+    // anche piazzare un oggetto nuovo: e' lo stesso tap. Senza questa guardia nasce un secondo elemento
+    if(editorAperto())return;
+    if(Date.now()<ignoraPointerFino)return;
     if(currentTool==='free'){
       isFreehand=true;
       strokePts=[pos.x,pos.y];
@@ -1367,6 +1449,14 @@ function createBall(x,y){
   };
 
   window.addEventListener('keydown',function(e){
+    // mentre scrivi nel campo, Backspace cancella LETTERE, non l'oggetto selezionato. La guardia sta qui
+    // e non solo nel stopPropagation dell'editor: due pezzi che devono essere d'accordo sono due
+    // occasioni di divergere, e questa e' quella che regge se un giorno l'editor si riscrive. Si guarda
+    // editorAperto(), non e.target: il focus pu' finire sul canvas mentre il campo e' ancora aperto, e
+    // un guardiano basato sul target in quel momento lascerebbe passare la cancellazione
+    if(editorAperto())return;
+    var tg=e.target;
+    if(tg&&(tg.tagName==='TEXTAREA'||tg.tagName==='INPUT'||tg.isContentEditable))return;
     if(e.key==='Delete'||e.key==='Backspace'){
       var selected=transformer.nodes();
       if(selected.length){selected.forEach(function(n){n.destroy()});transformer.nodes([]);elementLayer.batchDraw();canvasModifiedAt=Date.now();sendElements()}

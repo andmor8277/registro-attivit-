@@ -48,7 +48,7 @@
 # Il caso `pdf` e' la prova regina: la mutazione e' visibile SOLO alla statica, il browser resta
 # verde. E' la classe di difetto che nessuno vede perche' nessuno guarda il PDF dal test.
 #
-# Uso: bash scripts/test/negative_lavagna.sh            # tutti e quindici i giri
+# Uso: bash scripts/test/negative_lavagna.sh            # tutti e sedici i giri
 #        bash scripts/test/negative_lavagna.sh whitelist # uno solo
 set -u
 # REPO derivato dalla posizione dello script (non il path della mia postazione): un arnese dei
@@ -94,11 +94,15 @@ cases() {
     # difetto che NESSUNA serializzazione vede: il cap non finisce nel JSONB, il costruttore non da'
     # errore, e a schermo il tratto esce squadrato
     penna-cap)      echo "mutare penna-cap --dev" ;;
-    # i due giri sullo strumento Testo (3/12/2026, «lo strumento Testo non permette di modificare il
-    # testo all'interno»). Sono le DUE meta' del percorso, e `testo-non-applicato` e' il reclamo del
-    # titolare congelato: il dialog apre, la risposta viene buttata via
+    # i TRE giri sullo strumento Testo (3/12/2026, «lo strumento Testo non permette di modificare il
+    # testo all'interno», e poi «invece di aprire una sandbox, non possiamo scrivere direttamente sul
+    # campo dentro la finestra?»). `testo-non-applicato` e' il reclamo del titolare congelato: il cursore
+    # si apre, si digita, la conferma viene buttata via
     testo-non-applicato) echo "mutare testo-non-applicato --dev" ;;
     testo-senza-gesto) echo "mutare testo-senza-gesto --dev" ;;
+    # il prezzo della scrittura in campo (il prompt non lo poteva avere: il dialog bloccava la pagina da
+    # solo): la pressione che spegne il cursore e' lo stesso tap che piazza l'oggetto successivo
+    testo-tap-non-bloccato) echo "mutare testo-tap-non-bloccato --dev" ;;
     *) return 1 ;;
   esac
 }
@@ -143,19 +147,28 @@ expected_rossi() {
     # anche l'asserzione sul cap DOPO la riapertura, perche' `loadElement` lo rimette esplicitamente:
     # e' la coppia discriminatoria che prova che le due non sono una la copia dell'altra
     penna-cap)      printf '%s\n' "le estremita' del tratto sono arrotondate" "incastri del tratto sono arrotondati" ;;
-    # IL RECLAMO DEL TITOLARE CONGELATO: il dialog apre e la risposta viene buttata via. Rosse le quattro
-    # asserzioni che leggono IL TESTO (nascita compresa, perche' la prima modifica fallita lascia 'Testo'
-    # come base per i giri successivi), VERDI il dialog che apre e il testo scritto alla nascita --
-    # `placeElement` scrive `el.text(nuovoTesto)` con una riga sua, non passa da `applicaTesto`
-    testo-non-applicato) printf '%s\n' "il testo scritto dal dialog arriva" "arriva anche al nodo Konva" \
-                                 "Annulla lascia il testo" "un testo vuoto NON sostituisce" \
-                                 "porta la stringa di default" ;;
+    # IL RECLAMO DEL TITOLARE CONGELATO: il cursore IN CAMPO si apre, si digita, la conferma viene buttata
+    # via. Rosse le asserzioni che LEGGONO IL TESTO (le due sulla modifica, le due sulle strade che non
+    # devono toccarlo, il prefill della seconda apertura e i due sul testo nato). VERDE che il cursore si
+    # apra: `apriEditorTesto` e' un pezzo di codice diverso da `applicaTesto`, ed e' la discrimine col giro
+    # qui sotto (che invece il cursore non lo apre affatto)
+    testo-non-applicato) printf '%s\n' "il testo scritto in campo arriva" "arriva anche al nodo Konva" \
+                                 "PRECOMPILATO col testo attuale" "Escape lascia il testo" \
+                                 "un testo vuoto NON sostituisce" "porta la stringa di default" \
+                                 "quello digitato, non un default" ;;
     # il doppio tap non e' agganciato al nodo creato dalla palette: qui diventa rossa ANCHE l'apertura del
-    # dialog, che nell'altro giro resta verde. E' la coppia che prova che i due giri non sono lo stesso giro
-    testo-senza-gesto) printf '%s\n' "apre un dialog di TIPO prompt" "il testo scritto dal dialog arriva" \
-                                 "arriva anche al nodo Konva" "Annulla apre comunque il dialog" \
-                                 "Annulla lascia il testo" "un testo vuoto NON sostituisce" \
-                                 "porta la stringa di default" ;;
+    # cursore (che nell'altro giro resta VERDE) e il testo nato resta giusto, perche' la nascita non passa
+    # dal gesto. E' la coppia che prova che i due giri non sono lo stesso giro
+    testo-senza-gesto) printf '%s\n' "apre l'editor IN CAMPO sul testo" "il focus e' sul campo" \
+                                 "PRECOMPILATO col testo attuale" "il testo scritto in campo arriva" \
+                                 "arriva anche al nodo Konva" "Escape lascia il testo" \
+                                 "un testo vuoto NON sostituisce" "porta la stringa di default" ;;
+    # LA CORSA fra il blur dell'editor e i mousedown di Konva. Cio' che discrimina questo giro dagli altri
+    # due e' "NON piazza un secondo oggetto", che li' resta verde; il resto della lista e' la CASCATA
+    # coerente di quell'oggetto in piu' (il conto di C4, il totale, l'oggetto invisibile)
+    testo-tap-non-bloccato) printf '%s\n' "NON piazza un secondo oggetto" \
+                                 "il testo digitato alla nascita crea l'elemento" \
+                                 "porta la stringa di default" "palette piu' quelli di C4" ;;
   esac
 }
 expected_verdi() {
@@ -196,15 +209,24 @@ expected_verdi() {
     # diventasse rossa insieme a quelle sulla nascita, le due sarebbero una la copia dell'altra
     penna-cap)      printf '%s\n' "addolcito dalla curva" "NON e' un segmento da due capi" \
                             "quello della tavolozza" "dopo la riapertura le estremita' restano arrotondate" ;;
-    # il dialog APRE e il testo alla NASCITA arriva: sono le due meta' che la manomissione di sopra non
-    # tocca, e se diventano rosse anche qui le due strade (nascita / modifica) sono una la copia dell'altra
-    testo-non-applicato) printf '%s\n' "apre un dialog di TIPO prompt" "Annulla apre comunque il dialog" \
-                                 "NON crea un oggetto invisibile" "quello digitato, non un default" \
-                                 "alla nascita il testo" ;;
-    # qui il dialog NON apre, ma la nascita funziona: e' l'opposto del giro sopra, e le due liste insieme
-    # sono la prova che `abilitaEditTesto` e `el.text(nuovoTesto)` sono due pezzi di codice diversi
-    testo-senza-gesto) printf '%s\n' "NON crea un oggetto invisibile" "quello digitato, non un default" \
-                                 "alla nascita il testo" ;;
+    # Il cursore SI APRE e il testo alla nascita ARRIVA: sono le meta' che la manomissione qui sopra non
+    # tocca. Se diventano rosse anche qui, le due strade (aprire / applicare) sono una la copia dell'altra
+    # e il giro non sta discriminando niente
+    testo-non-applicato) printf '%s\n' "apre l'editor IN CAMPO sul testo" "alla nascita l'editor e' APERTO" \
+                                 "il focus e' sul campo" "NON piazza un secondo oggetto" \
+                                 "il testo digitato alla nascita crea l'elemento" \
+                                 "NON lascia un oggetto invisibile" "a riposo e' chiuso" ;;
+    # qui il cursore NON si apre col doppio tap, ma la nascita funziona: e' l'opposto del giro sopra, e le
+    # due liste insieme sono la prova che `abilitaEditTesto` e `applicaTesto` sono due pezzi diversi
+    testo-senza-gesto) printf '%s\n' "alla nascita l'editor e' APERTO" "NON piazza un secondo oggetto" \
+                                 "il testo digitato alla nascita crea l'elemento" \
+                                 "quello digitato, non un default" "NON lascia un oggetto invisibile" \
+                                 "a riposo e' chiuso" ;;
+    # qui il testo si scrive GIUSTO: se una di queste diventasse rossa, il giro starebbe colpendo il testo
+    # e non la corsa fra il blur e i mousedown, cioe' starebbe misurando un'altra cosa
+    testo-tap-non-bloccato) printf '%s\n' "apre l'editor IN CAMPO sul testo" \
+                                 "il testo scritto in campo arriva" "quello digitato, non un default" \
+                                 "alla nascita l'editor e' APERTO" "a riposo e' chiuso" ;;
   esac
 }
 
@@ -311,7 +333,7 @@ UNO="${1:-}"
 # I tre giri sulla penna vanno messi ANCHE qui, non solo in `cases`: un giro che esiste ma non sta nella
 # lista di default non lo lancia mai nessuno, ed e' il modo in cui una promessa presidiata smette di
 # esserlo in silenzio (gia' visto con il negative che "copre" un difetto che non esegue mai)
-LISTA="loadelement getelements pdf etichetta whitelist jolly-vuoto rombo jolly-numero legacy-identita legacy-forma penna-tensione penna-carico penna-cap testo-non-applicato testo-senza-gesto"
+LISTA="loadelement getelements pdf etichetta whitelist jolly-vuoto rombo jolly-numero legacy-identita legacy-forma penna-tensione penna-carico penna-cap testo-non-applicato testo-senza-gesto testo-tap-non-bloccato"
 [ -n "$UNO" ] && LISTA="$UNO"
 ESITO=0
 

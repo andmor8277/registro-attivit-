@@ -127,7 +127,7 @@ case "${1:-stato}" in
     # restava sul disco, il browser eseguiva il pristino e tutti e tre i giri hanno detto "MANCATO ROSSO"
     # (misurato 25/11/2026). Il contratto degli altri e' `mutare <modo> <tipo> [--dev]`
     if [ "${TIPO#--}" != "$TIPO" ]; then DEV="$TIPO"; TIPO="ring"; fi
-    case "$MODO" in loadelement|getelements|pdf|etichetta|whitelist|jolly-vuoto|rombo|jolly-numero|legacy-identita|legacy-forma|penna-tensione|penna-carico|penna-cap|testo-non-applicato|testo-senza-gesto) ;; *) echo "modi: loadelement|getelements|pdf|etichetta|whitelist|jolly-vuoto|rombo|jolly-numero|legacy-identita|legacy-forma|penna-tensione|penna-carico|penna-cap|testo-non-applicato|testo-senza-gesto"; exit 2 ;; esac
+    case "$MODO" in loadelement|getelements|pdf|etichetta|whitelist|jolly-vuoto|rombo|jolly-numero|legacy-identita|legacy-forma|penna-tensione|penna-carico|penna-cap|testo-non-applicato|testo-senza-gesto|testo-tap-non-bloccato) ;; *) echo "modi: loadelement|getelements|pdf|etichetta|whitelist|jolly-vuoto|rombo|jolly-numero|legacy-identita|legacy-forma|penna-tensione|penna-carico|penna-cap|testo-non-applicato|testo-senza-gesto|testo-tap-non-bloccato"; exit 2 ;; esac
     fa_backup
     ORIG=$(h "$F"); ORIG_A=$(h "$A")
     MODO="$MODO" TIPO="$TIPO" F="$F" A="$A" python3 <<'PY'
@@ -304,15 +304,15 @@ elif modo == 'penna-cap':
 
 elif modo == 'testo-non-applicato':
     # IL DIFETTO SEGNALATO DAL TITOLARE (3/12/2026): «lo strumento Testo non permette di modificare il
-    # testo all'interno». Qui il dialog APRE e chiede il testo, ma la risposta viene buttata via: a
-    # schermo resta 'Testo' e nel JSONB pure. E' la forma esatta del reclamo, congelata come manomissione,
-    # ed e' la ragione per cui la PARTE C4 esiste. Rossa la meta' "il testo arriva", VERDE la nascita (che
-    # scrive `el.text(nuovoTesto)` in placeElement, un pezzo di codice diverso) e verde il dialog che apre
+    # testo all'interno». Qui il cursore IN CAMPO si apre e si puo' digitare, ma la conferma viene buttata
+    # via: a schermo resta 'Testo' e nel JSONB pure. E' la forma esatta del reclamo, congelata come
+    # manomissione, ed e' la ragione per cui esiste la PARTE C4. Rosse le asserzioni che LEGGONO IL TESTO,
+    # VERDE l'apertura del cursore (apriEditorTesto e' un pezzo di codice diverso)
     s = open(f, encoding='utf-8').read()
     vecchio = "function applicaTesto(nodo,testo){\n    nodo.text(testo);"
     if s.count(vecchio) != 1: print(f"  BLOCCATO: {s.count(vecchio)} occorrenze di applicaTesto (atteso 1)"); sys.exit(3)
-    scrivi(f, s.replace(vecchio, "function applicaTesto(nodo,testo){\n    // MUTATO: la risposta del dialog viene buttata via"))
-    print("  mutato il testo: il dialog apre ma la risposta non arriva al nodo (il difetto segnalato)")
+    scrivi(f, s.replace(vecchio, "function applicaTesto(nodo,testo){\n    // MUTATO: quello che il mister digita viene buttato via"))
+    print("  mutato il testo: il cursore si apre e si digita, ma la conferma non arriva al nodo")
 
 elif modo == 'testo-senza-gesto':
     # l'altro mezzo: il nodo creato dalla palette non aggancia il doppio tap. `loadElement` lo aggancia
@@ -323,6 +323,17 @@ elif modo == 'testo-senza-gesto':
     if s.count(vecchio) != 1: print(f"  BLOCCATO: {s.count(vecchio)} occorrenze dell'aggancio in createTextEl (atteso 1)"); sys.exit(3)
     scrivi(f, s.replace(vecchio, "return t}"))
     print("  mutato il gesto: il testo appena creato non ha il doppio tap, quello caricato si'")
+
+elif modo == 'testo-tap-non-bloccato':
+    # LA CORSA fra il blur dell'editor e i mousedown di Konva: tolta la guardia, la STESSA pressione che
+    # spegne il cursore piazza anche un secondo oggetto. E' il difetto che il prompt NON poteva avere (il
+    # dialog bloccava il resto della pagina da solo), ed e' il prezzo della scrittura in campo: per questo
+    # il giro esiste, e deve essere l'unico rosso
+    s = open(f, encoding='utf-8').read()
+    vecchio = "    if(editorAperto())return;\n    if(Date.now()<ignoraPointerFino)return;"
+    if s.count(vecchio) != 1: print(f"  BLOCCATO: {s.count(vecchio)} occorrenze della guardia in startDraw (atteso 1)"); sys.exit(3)
+    scrivi(f, s.replace(vecchio, "    // MUTATO: guardia sul tap che chiude l'editor, tolta"))
+    print("  mutata la corsa: il tap che chiude l'editor piazza anche un oggetto")
 PY
     [ $? -ne 0 ] && exit 3
     [ "$(h "$F")" != "$ORIG" ] || [ "$(h "$A")" != "$ORIG_A" ] || {
