@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.19.0**.
+La versione attuale è **v7.20.0**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -106,6 +106,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.20.0 (2026-12-03)
+
+- Lavagna: gli elementi che la lavagna non sa dipingere si conservano e vengono dichiarati con un avviso sulla card; tolte dall'APK le due lavagne morte
 ### 🎉 Novità v7.19.0 (2026-12-03)
 
 - Lavagna: penna a mano libera e testo scritto direttamente sul campo; SchedaGiocatore leggibile sul telefono e modifiche non salvate che non si perdono

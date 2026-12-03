@@ -464,3 +464,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Lavagna: penna a mano libera e testo scritto direttamente sul campo; SchedaGiocatore leggibile sul telefono e modifiche non salvate che non si perdono
+
+## [7.20.0] - 2026-12-03
+
+### Added
+- Lavagna: gli elementi che la lavagna non sa dipingere si conservano e vengono dichiarati con un avviso sulla card; tolte dall'APK le due lavagne morte
