@@ -370,312 +370,26 @@
       </div>
     </section>
 
-    <!-- Modal torneo -->
-    <Teleport to="body">
-      <div v-if="modalTorneo" class="modal-overlay" @click.self="modalTorneo = false">
-        <div class="modal">
-          <div class="modal-header">
-            <!-- Il titolo nomina la sezione da cui stai lavorando: e' lei a decidere chi compare nel
-                 menu del Mister, e un menu piu' corto del previsto senza una ragione scritta in alto
-                 sembra un bug della lista -->
-            <h3>{{ (torneoDaModificare ? 'Modifica torneo' : 'Nuovo torneo') + (etichettaCategoriaLavoro ? ' — ' + etichettaCategoriaLavoro : '') }}</h3>
-            <button class="modal-close" @click="modalTorneo = false">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-              </svg>
-            </button>
-          </div>
-          <div class="modal-body">
-            <p v-if="!torneoDaModificare" class="suggerimento">
-              Con il torneo viene creata anche la Lista Tornei della categoria: il mister la trova
-              già pronta in Liste Tornei.
-            </p>
-            <div class="form-group">
-              <label>Torneo *</label>
-              <input v-model="formTorneo.nome" placeholder="es. Torneo di Natale" />
-            </div>
-            <!-- CREAZIONE: le categorie che partecipano. Caselle e non menu a tendina perche' la
-                 scelta e' multipla: un torneo di stagione con Pulcini ed Esordienti dentro e' la
-                 norma, non l'eccezione, e col menu a tendina diventavano due tornei omonimi -->
-            <div v-if="!torneoDaModificare" class="form-group">
-              <label>
-                Categorie iscritte *
-                <span class="conteggio">{{ (formTorneo.categorie_id || []).length }} scelte</span>
-              </label>
-              <div class="scelta-categorie">
-                <label v-for="c in categorieOperative" :key="c.id" class="scelta-categoria">
-                  <input type="checkbox" :value="c.id" v-model="formTorneo.categorie_id" />
-                  <span>{{ etichettaCategoria(c) }}</span>
-                </label>
-              </div>
-              <p class="suggerimento">
-                Per ognuna viene creato il suo foglio giocatori, quello da consegnare all'organizzatore.
-              </p>
-            </div>
+    <!-- I tre modal della pagina sono componenti estratti (punto #4 del piano di estrazioni):
+         ModalTorneo, ModalGara, ModalConvocazione. Stesso pattern di TorneoInternoModal: props in,
+         emit fuori, blocco <style> proprio, perche' un componente non eredita il CSS scoped del
+         padre (e' il difetto della "modale invisibile") e la base .modal-overlay arriva da global.css. -->
+    <ModalTorneo :show="modalTorneo" :torneo="torneoDaModificare" :sezione-cat-id="categoriaLavoro"
+                 :categorie="categorie" :categorie-operative="categorieOperative"
+                 :categoria-filtro="categoriaFiltro"
+                 @close="modalTorneo = false"
+                 @salvata="torneoSalvato"
+                 @iscrizione-cambiata="iscrizioneCambiata" />
 
-            <!-- MODIFICA: le categorie NON si toccano con la richiesta che rinomina il torneo (il
-                 PUT le ignora di proposito, perche' toglierne una significa gestire il suo foglio
-                 giocatori). Qui si usano le rotte dedicate, con le loro regole. -->
-            <div v-else class="form-group">
-              <label>Categorie iscritte</label>
-              <div class="scelta-categorie">
-                <span v-for="c in categorieDel(torneoDaModificare)" :key="c.id" class="chip-categoria">
-                  {{ etichettaCategoria(c) }}
-                  <button type="button" class="chip-x" title="Rimuovi l'iscrizione" @click="togliCategoria(c)">✕</button>
-                </span>
-                <span v-if="!categorieDel(torneoDaModificare).length" class="suggerimento">nessuna categoria iscritta</span>
-              </div>
-              <div class="aggiungi-categoria">
-                <select v-model="nuovaCategoria">
-                  <option :value="null" disabled>Aggiungi categoria…</option>
-                  <option v-for="c in categorieNonIscritte" :key="c.id" :value="c.id">{{ etichettaCategoria(c) }}</option>
-                </select>
-                <button type="button" class="btn-secondary" :disabled="!nuovaCategoria || salvataggio" @click="aggiungiCategoria">
-                  Iscriviti
-                </button>
-              </div>
-            </div>
-            <div class="form-riga">
-              <div class="form-group">
-                <label>Dal</label>
-                <input type="date" v-model="formTorneo.data_inizio" />
-              </div>
-              <div class="form-group">
-                <label>Al</label>
-                <input type="date" v-model="formTorneo.data_fine" />
-              </div>
-            </div>
-            <div class="form-group">
-              <label>Luogo / struttura</label>
-              <input v-model="formTorneo.luogo" placeholder="es. Palazzetto di Via Roma" />
-            </div>
-            <div class="form-group">
-              <label>Organizzatore</label>
-              <input v-model="formTorneo.organizzatore" placeholder="es. Società X" />
-            </div>
-            <!-- Il referente del torneo, UNA persona per il torneo intero e non una per categoria:
-                 l'organizzatore chiama un numero solo la mattina, e con le gare su due categorie il
-                 mister della singola gara non dice chi risponde del torneo. Stessa UX del weekend:
-                 menu a tendina + "manuale" per chi non ha un account -->
-            <div class="form-group">
-              <label>Mister del torneo</label>
-              <select v-model="misterScelta" @change="cambioMister">
-                <option value="">— da assegnare —</option>
-                <option v-for="m in misterDisponibili" :key="m.id" :value="String(m.id)">
-                  {{ m.cognome }}{{ m.nome ? ' ' + m.nome : '' }}{{ m.cellulare ? ' (' + m.cellulare + ')' : '' }}
-                </option>
-                <!-- Il referente salvato puo' non essere piu' tra i responsabili delle categorie:
-                     senza questa voce il menu sarebbe vuoto su un torneo che il mister ce l'ha -->
-                <option v-if="misterFuoriLista" :value="String(misterFuoriLista.id)">
-                  {{ misterFuoriLista.nome }} ({{ misterFuoriLista.motivo }})
-                </option>
-                <option value="__manuale__">✏️ Inserisci manualmente (non censito)…</option>
-              </select>
-              <div v-if="misterScelta === '__manuale__'" class="mister-manuale">
-                <input v-model="formTorneo.mister_manuale" maxlength="100"
-                       placeholder="Nome e cognome (es. Mario Rossi)" />
-              </div>
-              <p class="suggerimento">{{ suggerimentoMister }}</p>
-            </div>
-            <div class="form-group">
-              <label>Note</label>
-              <textarea v-model="formTorneo.descrizione" rows="3"
-                        placeholder="quote, orari di arrivo, documenti richiesti…"></textarea>
-            </div>
-            <p v-if="erroreModal" class="messaggio errore">{{ erroreModal }}</p>
-          </div>
-          <div class="modal-footer">
-            <button class="btn-secondary" @click="modalTorneo = false">Annulla</button>
-            <button class="btn-primary" @click="salvaTorneo" :disabled="salvataggio">
-              {{ salvataggio ? 'Salvataggio…' : 'Salva' }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
+    <ModalGara :show="modalGara" :torneo="garaTorneo" :gara="garaDaModificare" :sezione="garaSezione"
+               :categorie="categorie"
+               @close="modalGara = false"
+               @salvata="garaSalvata" />
 
-    <!-- Modal gara -->
-    <Teleport to="body">
-      <div v-if="modalGara" class="modal-overlay" @click.self="modalGara = false">
-        <div class="modal">
-          <div class="modal-header">
-            <h3>{{ garaDaModificare ? 'Modifica gara' : 'Nuova gara' }}</h3>
-            <button class="modal-close" @click="modalGara = false">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-              </svg>
-            </button>
-          </div>
-          <div class="modal-body">
-            <!-- La categoria della gara serve solo quando il torneo ne ha piu' d'una: con una sola
-                 iscritta il backend la deduce da solo, e chiederla ogni volta sarebbe rumore. Quando
-                 sono piu' d'una va chiesta per forza: indovinarla vorrebbe dire mettere la gara nel
-                 foglio sbagliato da consegnare -->
-            <div v-if="categorieDelTorneoGara().length > 1" class="form-group">
-              <label>Categoria della gara *</label>
-              <select v-model="formGara.categoria_id">
-                <option :value="null" disabled>Seleziona…</option>
-                <option v-for="c in categorieDelTorneoGara()" :key="c.id" :value="c.id">{{ etichettaCategoria(c) }}</option>
-              </select>
-            </div>
-            <div v-else-if="categorieDelTorneoGara().length === 1" class="form-group">
-              <label>Categoria della gara</label>
-              <p class="suggerimento">{{ etichettaCategoria(categorieDelTorneoGara()[0]) }} — l'unica iscritta al torneo</p>
-            </div>
-            <div class="form-riga">
-              <div class="form-group">
-                <label>Numero</label>
-                <input type="number" v-model="formGara.numero" min="1" placeholder="automatico" />
-              </div>
-              <div class="form-group">
-                <label>Avversario</label>
-                <input v-model="formGara.avversario" placeholder="es. Young Boys" />
-              </div>
-            </div>
-            <div class="form-riga">
-              <div class="form-group">
-                <label>Data</label>
-                <input type="date" v-model="formGara.data" />
-              </div>
-              <div class="form-group">
-                <label>Ora inizio</label>
-                <input v-model="formGara.ora" placeholder="10:30" />
-              </div>
-            </div>
-            <div class="form-riga">
-              <div class="form-group">
-                <label>Appuntamento</label>
-                <input v-model="formGara.ora_appuntamento" placeholder="09:45" />
-              </div>
-              <div class="form-group">
-                <label>Campo</label>
-                <input v-model="formGara.campo" placeholder="es. Campo 2 sintetico" />
-              </div>
-            </div>
-            <div class="form-group">
-              <label>Indirizzo</label>
-              <input v-model="formGara.indirizzo" />
-            </div>
-            <div class="form-group">
-              <label>Note</label>
-              <textarea v-model="formGara.note" rows="2"></textarea>
-            </div>
-            <p v-if="erroreModal" class="messaggio errore">{{ erroreModal }}</p>
-          </div>
-          <div class="modal-footer">
-            <button class="btn-secondary" @click="modalGara = false">Annulla</button>
-            <button class="btn-primary" @click="salvaGara" :disabled="salvataggio">
-              {{ salvataggio ? 'Salvataggio…' : 'Salva' }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
-    <!-- Modal convocazione di UNA gara di torneo. Stesso pattern dei due modal esistenti (Teleport,
-         overlay che chiude al click fuori, ✕, Annulla, errore in coda al body) per non introdurre una
-         terza forma di dialog nella stessa pagina.
-         Le righe sopra alla griglia NON sono campi da compilare: sono la gara del calendario letta e
-         basta. Renderle modificabili qui avrebbe creato un secondo posto dove correggere l'orario della
-         domenica, con il calendario che dice una cosa e il foglio un'altra -->
-    <Teleport to="body">
-      <div v-if="modalConv" class="modal-overlay" @click.self="modalConv = false">
-        <div class="modal modal-conv">
-          <div class="modal-header">
-            <div>
-              <h3>Convocazione — {{ convGara?.avversario || 'Gara' }}</h3>
-              <p class="conv-sottotitolo">
-                {{ convTorneo?.nome }} · {{ convEtichettaCategoria }}
-              </p>
-            </div>
-            <button class="modal-close" @click="modalConv = false" title="Chiudi">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
-                <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-              </svg>
-            </button>
-          </div>
-
-          <div class="modal-body">
-            <div v-if="convCaricamento" class="stato piccolo">Carico i giocatori…</div>
-
-            <template v-else>
-              <p class="conv-logistica">
-                <span v-if="convGara?.data">{{ formatoData(convGara.data) }}</span>
-                <span v-if="convGara?.ora">inizio {{ convGara.ora }}</span>
-                <span v-if="convGara?.ora_appuntamento">appuntamento {{ convGara.ora_appuntamento }}</span>
-                <span v-if="convGara?.campo">{{ convGara.campo }}<template v-if="convGara?.indirizzo"> — {{ convGara.indirizzo }}</template></span>
-              </p>
-
-              <div class="conv-colonna">
-                <h4 class="conv-titolo">Convocati ({{ convConvocati.length }})</h4>
-                <p v-if="!convConvocati.length" class="suggerimento">
-                  Nessuno convocato ancora. Aggiungi i giocatori dalla lista qui sotto.
-                </p>
-                <div v-for="(c, i) in convConvocatiDettaglio" :key="c.persona.id" class="conv-riga"
-                     :class="{ assente: convAssenti.includes(c.persona.id) }">
-                  <span class="conv-pos">{{ c.posizione }}</span>
-                  <span class="conv-nome">{{ c.persona.cognome }} {{ c.persona.nome }}</span>
-                  <span class="conv-ordinamento">
-                    <button class="btn-mini" @click="spostaConvocato(i, -1)" :disabled="i === 0" title="Sposta su">▲</button>
-                    <button class="btn-mini" @click="spostaConvocato(i, 1)" :disabled="i === convConvocatiDettaglio.length - 1" title="Sposta giù">▼</button>
-                  </span>
-                  <button class="btn-mini leva" :class="{ on: convAssenti.includes(c.persona.id) }"
-                          @click="scambiaAssente(c.persona.id)"
-                          title="Segna presente o assente in gara">
-                    {{ convAssenti.includes(c.persona.id) ? 'assente' : 'presente' }}
-                  </button>
-                  <button class="btn-mini pericolo" @click="togliConvocato(c.persona.id)" title="Togli dalla convocazione">✕</button>
-                </div>
-              </div>
-
-              <div class="conv-colonna">
-                <h4 class="conv-titolo">Da convocare ({{ convNonConvocati.length }})</h4>
-                <input v-model="convRicerca" class="conv-ricerca" placeholder="Cerca per cognome o nome…" />
-                <div v-for="p in convNonConvocati" :key="p.id" class="conv-riga">
-                  <span class="conv-nome">{{ p.cognome }} {{ p.nome }}</span>
-                  <button class="btn-mini primario" @click="convoca(p.id)">+ Convoca</button>
-                </div>
-              </div>
-
-              <div class="form-group">
-                <label>Note del foglio</label>
-                <textarea v-model="convNota" rows="2" placeholder="Es. ritrovo al campo, portare la maglia rossa…"></textarea>
-              </div>
-
-              <p v-if="erroreConv" class="messaggio errore">{{ erroreConv }}</p>
-            </template>
-          </div>
-
-          <div class="modal-footer">
-            <button class="btn-secondary" @click="modalConv = false">Annulla</button>
-            <!-- Il foglio esce da QUI, accanto a chi lo ha appena guardato: un pulsante sul calendario
-                 avrebbe esportato un foglio che nessuno aveva aperto. Per questo e' un .btn-esporta e non
-                 un .btn-secondary: quella classe ha la regola :disabled, l'altra no, e un pulsante spento
-                 che sembra acceso e' il difetto gia' visto sulla riga "Senza categoria" -->
-            <button class="btn-esporta" @click="esportaConvocazionePDF()"
-                    :disabled="convExport || convCaricamento || convSalvataggio || !convConvocati.length"
-                    :title="!convConvocati.length
-                            ? 'Nessun giocatore convocato: il foglio uscirebbe vuoto'
-                            : 'Il foglio di convocazione in PDF: lo stesso documento della pagina Convocazioni'">
-              {{ convExport ? 'Genero…' : 'Foglio convocazione (PDF)' }}
-            </button>
-            <!-- Stesso identico foglio, consegnato come immagine: nasce dai byte del PDF, quindi ha
-                 dentro gli stessi ragazzi e gli stessi orari. E' quella che i genitori si aprono in
-                 chat senza dover scaricare un PDF -->
-            <button class="btn-esporta" @click="esportaConvocazionePDF('jpeg')"
-                    :disabled="convExport || convCaricamento || convSalvataggio || !convConvocati.length"
-                    :title="!convConvocati.length
-                            ? 'Nessun giocatore convocato: il foglio uscirebbe vuoto'
-                            : 'Condividi il foglio di convocazione come immagine (WhatsApp, messaggi): e\' l\'immagine del PDF. Si salva come .jpg'">
-              {{ convExport ? 'Genero…' : 'Foglio convocazione (immagine)' }}
-            </button>
-            <button class="btn-primary" @click="salvaConvocazione"
-                    :disabled="convSalvataggio || convCaricamento">
-              {{ convSalvataggio ? 'Salvataggio…' : 'Salva convocazione' }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
+    <ModalConvocazione :show="modalConv" :torneo="convTorneo" :gara="convGara" :sezione="convSezione"
+                       :categorie="categorie"
+                       @close="modalConv = false"
+                       @salvata="convocazioneSalvata" />
   </div>
 </template>
 
@@ -683,14 +397,10 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  getTornei, getTorneo, creaTorneo, aggiornaTorneo, eliminaTorneo,
+  getTornei, getTorneo, eliminaTorneo,
   aggiungiGaraTorneo, modificaGaraTorneo, eliminaGaraTorneo, getAllCategorie, isParentCategory,
   getMieCategorie,
-  iscriviCategoriaTorneo, rimuoviCategoriaTorneo, saveOrSharePdf, saveOrShareJpeg,
-  getCategoriaResponsabili,
-  // La convocazione di UNA gara di torneo: stesso aggregato della pagina Convocazioni, ma il campo
-  // `tornei_gara_id` nel backend cambia completamente percorso e non tocca ne' weekend ne' partite
-  getPersone, getConvocazione, getConvocazioneDiGaraTorneo, creaConvocazioneTorneo, salvaConvocazioneTorneo
+  saveOrSharePdf, saveOrShareJpeg
 } from '../../api/index.js'
 import { jsPDF } from 'jspdf'
 // Il plugin va importato ANCHE qui, non basta che lo importino Liste Tornei o Programmazione Partite:
@@ -700,12 +410,14 @@ import 'jspdf-autotable'
 // Intestazione e stile di tabella condivisi con Programmazione Partite: la forma di riferimento
 // e' la sua, perche' e' il PDF che la societa' gia' conosce e riceve il venerdi'
 import { intestazionePdf, BASE_TABELLA, barra, didParseCellBarra, coloraDomenica, cellData, AMBRA_THOF } from '../../core/utils/pdfTHOF.js'
-// IL FOGLIO DI CONVOCAZIONE, la stessa funzione che usa la pagina Convocazioni il venerdi'. Non se ne
-// scrive una seconda copia qui: due fogli di stile sono due documenti che il giorno dopo non si
-// assomigliano piu', e in chat sembrano di due associazioni diverse
-import { esportaFoglioConvocazione } from '../../core/utils/pdfConvocazione.js'
-import { senzaSecondi } from '../../core/utils/date.js'
+import { formatoData } from '../../core/utils/date.js'
+// Le funzioni pure sui tornei, condivise con i tre modal estratti
+import { etichettaCategoria, categorieDel, categoriaDellaGara } from '../../core/utils/tornei.js'
 import { useStore } from '../../store.js'
+// I tre modal della pagina, estratti al punto #4 del piano di estrazioni
+import ModalTorneo from './ModalTorneo.vue'
+import ModalGara from './ModalGara.vue'
+import ModalConvocazione from './ModalConvocazione.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -852,10 +564,8 @@ const categorie = ref([])
 const gareCache = ref({})
 const caricamento = ref(true)
 const esportazione = ref(false)
-const salvataggio = ref(false)
 const errore = ref('')
 const conferma = ref('')
-const erroreModal = ref('')
 const calendarioAperto = ref(null)
 
 // Da Scelta.vue (/tornei/:id) si arriva gia' filtrati sulla categoria della card. Number() perche'
@@ -906,51 +616,23 @@ const aFiltro = ref('')
 
 const modalTorneo = ref(false)
 const torneoDaModificare = ref(null)
-const formTorneo = ref({})
 const modalGara = ref(false)
 const garaDaModificare = ref(null)
-const garaTorneoId = ref(null)
+const garaTorneo = ref(null)
 // La sezione da cui il modal e' stato aperto: serve a riaprire il calendario ESATTAMENTE dove era,
 // perche' con la pagina suddivisa per categorie la chiave e' torneo+sezione e "riapri il torneo" non
 // riapre niente (era il bug che faceva sparire il calendario dopo aver salvato una gara)
 const garaSezione = ref(null)
-const formGara = ref({})
-// La categoria da iscrivere nel modal di modifica: niente di selezionato finche' non si sceglie
-const nuovaCategoria = ref(null)
 
 // ------------------------------------------------------- convocazione di una gara di torneo
 // Un foglio per OGNI gara del calendario: il backend ne tiene uno per `tornei_gara_id`, riaprire non
-// ne crea un secondo. I dati logistici (avversario, campo, orari) NON si chiedono qui: arrivano dalla
-// gara del torneo, che e' l'unica fonte. Chiederli di nuovo significherebbe avere due copie della
+// ne crea un secondo. I dati logistici (avversario, campo, orari) NON si chiedono nel modal: arrivano
+// dalla gara del torneo, che e' l'unica fonte. Chiederli di nuovo significherebbe avere due copie della
 // stessa informazione, una nel calendario e una nel foglio, destinate a divergere.
 const modalConv = ref(false)
 const convGara = ref(null)            // la riga di tornei_gara
 const convTorneo = ref(null)          // il torneo, per dirlo nell'intestazione
 const convSezione = ref(null)         // per riaprire il calendario dove era, come per le gare
-const convId = ref(null)              // id del foglio (convocazioni.id), null finche' non si crea
-const convNota = ref('')
-const convConvocati = ref([])         // persona_id in ordine: l'ordine a schermo E' l'ordine salvato
-const convAssenti = ref([])           // persona_id marcati "non presente"
-const convRoster = ref([])            // i tesserati della categoria della gara
-const convRicerca = ref('')
-const convCaricamento = ref(false)
-const convSalvataggio = ref(false)
-const convExport = ref(false)         // mentre il foglio si genera, perche' jsPDF ci mette un secondo
-const erroreConv = ref('')
-const confermaConv = ref('')
-
-// ------------------------------------------------------- mister del torneo
-// Il referente e' UNO per il torneo intero, non uno per categoria: l'organizzatore chiama un numero
-// solo la mattina della domenica, e con le gare su due categorie il mister della singola gara (che
-// nel weekend esiste gia') non dice chi risponde del torneo.
-//
-// La lista viene dagli STESSI responsabili di categoria che usa la programmazione partite del
-// weekend, non dalla tabella allenatori: quella tabella in produzione e' vuota (zero righe,
-// verificato sul DB di PROD e DEV), quindi un menu attaccato a quella non avrebbe mai offerto un
-// nome e sarebbe rimasta solo la voce "manuale".
-const misterPerCategoria = ref({})
-// '', l'id come stringa, o '__manuale__': lo stesso pattern del weekend
-const misterScelta = ref('')
 
 // La categoria "di lavoro" del modal, cioe' QUELLA che decide chi finisce nel menu del Mister: la
 // categoria della sezione da cui hai aperto Modifica (stai lavorando nei 2016, e il menu offre i
@@ -960,113 +642,6 @@ const misterScelta = ref('')
 // null = nessun contesto, il menu torna l'unione delle categorie (il comportamento di prima)
 const categoriaLavoro = ref(null)
 
-// L'etichetta da mostrare accanto al menu: dire "le persone delle categorie iscritte" quando poi il
-// menu ne mostra solo una parte e' il genere di frase che fa scegliere la persona sbagliata
-const etichettaCategoriaLavoro = computed(() => {
-  const id = categoriaLavoro.value
-  if (!id) return ''
-  const c = (categorie.value || []).find(x => String(x.id) === String(id))
-  return c ? etichettaCategoria(c) : `categoria ${id}`
-})
-
-// Le categorie a cui il mister deve appartenere: la categoria della sezione in cui si sta lavorando
-// (se e fra quelle del torneo), altrimenti quelle gia' iscritte in modifica o quelle spuntate in
-// creazione. Non si chiedono i responsabili di tutte le categorie della societa' a ogni apertura di
-// pagina: sono N richieste per un menu che serve solo a modal aperto
-const categorieDelModal = computed(() => {
-  const lav = categoriaLavoro.value ? String(categoriaLavoro.value) : null
-  const candidate = torneoDaModificare.value
-    ? categorieDel(torneoDaModificare.value)
-    : (formTorneo.value.categorie_id || []).map(Number).map(id => ({ id }))
-  // La categoria di lavoro vale solo se il torneo la contempla davvero: aprirlo da un altro punto
-  // (o un filtro cambiato dopo) non deve far sparire le altre persone dal menu
-  if (lav && candidate.some(c => String(c.id) === lav)) return [{ id: Number(lav) }]
-  return candidate
-})
-
-const misterDisponibili = computed(() => {
-  const visti = new Map()
-  for (const c of categorieDelModal.value) {
-    for (const r of (misterPerCategoria.value[String(c.id)] || [])) {
-      if (!visti.has(r.id)) visti.set(r.id, r)
-    }
-  }
-  // per cognome, come il weekend: due "Rossi" in fila sono due voci da indovinare, e qui accanto
-  // al cognome esce anche il nome
-  return [...visti.values()]
-    .sort((a, b) => String(a.cognome || '').localeCompare(String(b.cognome || '')))
-})
-
-// Cosa nominare nel suggerimento: in modifica la sezione da cui hai aperto il modal, in creazione
-// le categorie spuntate. Dire "le persone delle categorie iscritte" quando ne hai spuntata una sola
-// non fa capire da dove arriva la lista, e chi crea il torneo non ha modo di accorgersi se il menu
-// sta guardando la categoria sbagliata
-const doveMenuTesto = computed(() => {
-  if (etichettaCategoriaLavoro.value) return etichettaCategoriaLavoro.value
-  return categorieDelModal.value
-    .map(c => etichettaCategoria((categorie.value || []).find(x => String(x.id) === String(c.id)) || c))
-    .join(' e ')
-})
-
-const suggerimentoMister = computed(() => {
-  if (misterScelta.value === '__manuale__') return 'Verrà stampato nel PDF così com\'è scritto.'
-  // Senza categorie non c'e' nessun menu da offrire, e dirlo e' diverso da "non ce ne sono": qui la
-  // lista e' vuota perche' non hai ancora detto per chi la vuoi
-  if (!categorieDelModal.value.length) return 'Spunta una categoria: il menu offre i mister di quella categoria.'
-  if (misterDisponibili.value.length) return `I mister e gli amministrativi di ${doveMenuTesto.value}.`
-  return `Nessun responsabile censito per ${doveMenuTesto.value}: scegli "Inserisci manualmente".`
-})
-
-// Il mister salvato puo' non essere piu' tra i responsabili delle categorie: cambia l'assegnazione
-// di categoria, o il responsabile scioglie un'iscrizione. Senza questa opzione il menu si dipinge
-// VUOTO mentre il torneo un referente ce l'ha, e chi apre il modal per cambiare il luogo vede
-// "da assegnare" e con il prossimo Salva lo perde davvero. L'opzione si aggiunge solo quando le
-// categorie sono gia' state lette, altrimenti per un attimo ogni mister salvato sembrerebbe "fuori
-// lista" mentre le richieste sono ancora in volo
-const misterFuoriLista = computed(() => {
-  const id = misterScelta.value
-  if (!id || id === '__manuale__') return null
-  const categorie = categorieDelModal.value
-  if (!categorie.length) return null
-  if (!categorie.every(c => String(c.id) in misterPerCategoria.value)) return null
-  if (misterDisponibili.value.some(m => String(m.id) === String(id))) return null
-  const nome = (torneoDaModificare.value && torneoDaModificare.value.mister_nome) || `persona ${id}`
-  // Il motivo va detto bene: con il menu ristretto alla sezione, un mister degli Esordienti aperto
-  // dalla sezione dei Pulcini NON e' "un responsabile che non c'e' piu'", e' uno di un'altra
-  // categoria. Scriverlo male fa pensare a un dato perso e induce a sostituirlo
-  return { id, nome, motivo: `non e' tra i responsabili di ${doveMenuTesto.value}` }
-})
-
-async function caricaMister(ids) {
-  const mancanti = [...new Set((ids || []).map(String))].filter(id => !(id in misterPerCategoria.value))
-  await Promise.all(mancanti.map(async id => {
-    try {
-      const res = await getCategoriaResponsabili(Number(id))
-      // i dirigenti non guidano le squadre: il weekend li esclude dallo stesso menu, e qui il
-      // backend li accetterebbe comunque (valida solo che sia una persona della societa')
-      misterPerCategoria.value[id] = (res.data || []).filter(r => r.ruolo !== 'dirigente')
-    } catch (e) {
-      // un fallimento qui non deve lasciare il modal senza menu ne' impedire di salvare il torneo:
-      // il campo resta compilabile a mano
-      misterPerCategoria.value[id] = []
-    }
-  }))
-}
-
-function cambioMister() {
-  // le due fonti si escludono a vicenda, e la scelta si fa qui per non mandare al backend un
-  // payload con entrambe: lo rifiuterebbe con un 400, ma l'utente lo vedrebbe solo dopo un click
-  // che sembrava riuscito
-  const manuale = misterScelta.value === '__manuale__'
-  formTorneo.value.mister_id = manuale || !misterScelta.value ? null : Number(misterScelta.value)
-  if (!manuale) formTorneo.value.mister_manuale = ''
-  // ^  se si sceglie una persona dal menu, il nome scritto a mano prima non deve restare nel form:
-  //    il backend li vuole uno dei due, non entrambi
-}
-
-// Spuntando una categoria nuova il menu deve offrire anche le sue persone: senza questo, il
-// responsabile iscrive gli Esordienti e nel menu restano solo i mister dei Pulcini
-watch(() => [...(formTorneo.value.categorie_id || [])], ids => { caricaMister(ids) })
 
 function tornaIndietro() {
   if (route.params.id) router.push('/scelta/' + route.params.id)
@@ -1079,24 +654,6 @@ const categorieOperative = computed(() =>
   (categorie.value || []).filter(c => !isParentCategory(c, categorie.value))
     .slice().sort((a, b) => (a.anno || 9999) - (b.anno || 9999))
 )
-
-// Etichetta "2012 - Esordienti", il formato gia' usato in ProgrammazionePartite.vue. Senza l'anno
-// le due "Esordienti" della societa' sembrano la stessa voce e il responsabile iscrive il torneo
-// alla categoria sbagliata, con la lista dei giocatori gia' creata dietro di esso
-function etichettaCategoria(c) {
-  if (!c) return 'categoria'
-  return c.anno ? `${c.anno} - ${c.nome}` : c.nome
-}
-
-// ------------------------------------------------------- categorie e fogli di un torneo
-// Un torneo iscrive N categorie. `t.categoria_id` e' solo la "prima", il ricordo del tempo in cui
-// di categorie ne esisteva una sola: le liste della pagina leggono `t.categorie`, che e' la verita',
-// e ripiegano sul vecchio campo solo se il backend e' piu' vecchio della migrazione.
-function categorieDel(t) {
-  if (!t) return []
-  if (Array.isArray(t.categorie)) return t.categorie
-  return t.categoria_id ? [{ id: Number(t.categoria_id), nome: null, anno: null }] : []
-}
 
 function listeDel(t) {
   if (!t) return []
@@ -1224,21 +781,6 @@ function altreCategorie(t, catId) {
 
 // Le categorie disponibili nel modal della gara: solo quelle iscritte al torneo, perche' una gara
 // di una categoria non iscritta non avrebbe un foglio a cui appartenere
-function categorieDelTorneoGara() {
-  return categorieDel(tornei.value.find(x => x.id === garaTorneoId.value))
-}
-
-const categorieNonIscritte = computed(() => {
-  const gia = new Set(categorieDel(torneoDaModificare.value).map(c => Number(c.id)))
-  return categorieOperative.value.filter(c => !gia.has(Number(c.id)))
-})
-
-function formatoData(d) {
-  if (!d) return ''
-  const p = String(d).slice(0, 10).split('-')
-  return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : d
-}
-
 function formatoPeriodo(t) {
   if (t.data_inizio && t.data_fine && t.data_inizio !== t.data_fine) {
     return `${formatoData(t.data_inizio)} – ${formatoData(t.data_fine)}`
@@ -1354,131 +896,25 @@ function apriLista(l) {
 // in quel momento, e restringere il menu a una di esse nasconderebbe le persone delle altre che hai
 // appena spuntato (difetto che questo file ha gia' corretto una volta)
 function apriModalTorneo(t = null, sez = null) {
-  erroreModal.value = ''
-  nuovaCategoria.value = null
+  // il form, il menu del Mister e le sue richieste di rete stanno nel componente ModalTorneo
   torneoDaModificare.value = t
   categoriaLavoro.value = (t && sez && sez.catId) ? Number(sez.catId) : null
-  formTorneo.value = t
-    ? {
-        nome: t.nome, data_inizio: t.data_inizio || '',
-        data_fine: t.data_fine || '', luogo: t.luogo || '', organizzatore: t.organizzatore || '',
-        descrizione: t.descrizione || '',
-        mister_id: t.mister_id || null, mister_manuale: t.mister_manuale || ''
-      }
-    : {
-        nome: '',
-        // da Scelta.vue si arriva con la categoria gia' in testa: pre-selezione la sua, altrimenti
-        // si parte vuoti e si lascia scegliere chi iscrive
-        categorie_id: categoriaFiltro.value ? [Number(categoriaFiltro.value)] : [],
-        data_inizio: '', data_fine: '', luogo: '', organizzatore: '', descrizione: '',
-        mister_id: null, mister_manuale: ''
-      }
-  // Il menu riparte da quello che c'e' gia' scritto: un torneo con il mister a mano deve riaprirsi
-  // con "manuale" selezionato e il nome dentro, non con il menu vuoto che sembrerebbe perso
-  misterScelta.value = (formTorneo.value.mister_manuale || '').trim()
-    ? '__manuale__'
-    : (formTorneo.value.mister_id ? String(formTorneo.value.mister_id) : '')
   modalTorneo.value = true
-  caricaMister(categorieDelModal.value.map(c => c.id))
 }
 
-async function salvaTorneo() {
-  erroreModal.value = ''
-  if (!formTorneo.value.nome?.trim()) { erroreModal.value = "Il nome del torneo e' obbligatorio"; return }
-  const scelte = (formTorneo.value.categorie_id || []).map(Number)
-  if (!torneoDaModificare.value && !scelte.length) {
-    erroreModal.value = 'Seleziona almeno una categoria: senza categorie il torneo non ha squadre'
-    return
-  }
-  // "manuale" senza nome non e' un torneo senza mister: e' un nome perso per strada. Lasciarlo
-  // passare significherebbe svuotare il campo senza che nessuno lo dica, e il PDF uscirebbe senza
-  // referente mentre lo schermo mostrava la voce selezionata
-  if (misterScelta.value === '__manuale__' && !(formTorneo.value.mister_manuale || '').trim()) {
-    erroreModal.value = 'Scrivi il nome del mister, o scegli una persona dal menu'
-    return
-  }
-  salvataggio.value = true
-  try {
-    const corpo = {
-      nome: formTorneo.value.nome.trim(),
-      data_inizio: formTorneo.value.data_inizio || null,
-      data_fine: formTorneo.value.data_fine || null,
-      luogo: formTorneo.value.luogo || null,
-      organizzatore: formTorneo.value.organizzatore || null,
-      descrizione: formTorneo.value.descrizione || null,
-      // uno solo dei due, come deciso dal menu: il backend rifiuta chi li manda entrambi
-      mister_id: misterScelta.value && misterScelta.value !== '__manuale__'
-        ? Number(misterScelta.value) : null,
-      mister_manuale: misterScelta.value === '__manuale__'
-        ? (formTorneo.value.mister_manuale || '').trim() : null
-    }
-    if (torneoDaModificare.value) {
-      // niente categorie nel corpo: le gestiscono le rotte dedicate, con le loro regole
-      await aggiornaTorneo(torneoDaModificare.value.id, corpo)
-      conferma.value = 'Torneo aggiornato'
-    } else {
-      const n = scelte.length
-      await creaTorneo({ ...corpo, categorie_id: scelte })
-      conferma.value = n === 1
-        ? 'Torneo creato: il foglio giocatori della categoria e gia'
-          + ' pronto in Liste Tornei'
-        : `Torneo creato con ${n} categorie: i ${n} fogli giocatori sono gia' pronti in Liste Tornei`
-    }
-    modalTorneo.value = false
-    await carica()
-  } catch (e) {
-    erroreModal.value = e.response?.data?.detail || 'Errore nel salvataggio del torneo'
-  } finally {
-    salvataggio.value = false
-  }
+// Il modal emette 'salvata' con il messaggio per il banner: qui si chiude il modal e si ricarica
+// la pagina, come faceva salvaTorneo prima dell'estrazione
+async function torneoSalvato(msg) {
+  conferma.value = msg
+  modalTorneo.value = false
+  await carica()
 }
 
-// Iscrivere una categoria a un torneo gia' creato porta con se' il suo foglio giocatori: lo fa il
-// backend nello stesso transaction, qui si ricarica la pagina per mostrarlo
-async function aggiungiCategoria() {
-  if (!nuovaCategoria.value || !torneoDaModificare.value) return
-  erroreModal.value = ''
-  salvataggio.value = true
-  try {
-    await iscriviCategoriaTorneo(torneoDaModificare.value.id, Number(nuovaCategoria.value))
-    conferma.value = 'Categoria iscritta: il suo foglio giocatori e gia'
-      + ' pronto in Liste Tornei'
-    nuovaCategoria.value = null
-    await ricaricaTorneoInModifica()
-  } catch (e) {
-    erroreModal.value = e.response?.data?.detail || "Errore nell'iscrizione della categoria"
-  } finally {
-    salvataggio.value = false
-  }
-}
-
-async function togliCategoria(c) {
-  if (!torneoDaModificare.value) return
-  const t = torneoDaModificare.value
-  // Si chiedono le gare davvero invece di leggere la cache: se il calendario non era mai stato
-  // aperto la cache e' vuota, e leggerla avrebbe detto "nessun rischio" senza saperlo
-  const cache = await gareDel(t)
-  const gare = cache === null ? null
-    : cache.filter(g => Number(g.categoria_id) === Number(c.id)).length
-  // Il backend rifiuta l'operazione se resterebbero gare orfane: dirlo qui, prima del click, costa
-  // una domanda in meno a chi altrimenti si ritrova un errore senza capire da dove viene. E quando
-  // non e' stato possibile saperlo, la domanda lo dice invece di far finta di niente
-  const avvertenza = gare === null
-    ? "\nNon ho potuto verificare il calendario: se questa categoria ha gare, il backend la rifiutera'."
-    : gare
-      ? `\nIl backend la rifiutera': questa categoria ha ${gare} ${gare === 1 ? 'gara' : 'gare'} nel calendario.`
-      : "\nIl foglio giocatori di questa categoria restera' in Liste Tornei, non verra' cancellato."
-  if (!confirm(`Rimuovere ${etichettaCategoria(c)} dal torneo "${t.nome}"?${avvertenza}`)) return
-  salvataggio.value = true
-  try {
-    await rimuoviCategoriaTorneo(t.id, Number(c.id))
-    conferma.value = 'Iscrizione rimossa'
-    await ricaricaTorneoInModifica()
-  } catch (e) {
-    erroreModal.value = e.response?.data?.detail || "Errore nella rimozione dell'iscrizione"
-  } finally {
-    salvataggio.value = false
-  }
+// Il modal ha iscritto o tolto una categoria: il banner lo dice e la pagina si ricarica, e il
+// torneo in modifica si aggiorna a quello fresco (se e' sparito, il modal si chiude da solo)
+async function iscrizioneCambiata(msg) {
+  conferma.value = msg
+  await ricaricaTorneoInModifica()
 }
 
 // Dopo un'iscrizione o una rimozione il modal mostra le categorie del torneo: se si ricaricasse
@@ -1520,69 +956,18 @@ async function elimina(t, sez = null) {
 }
 
 function apriModalGara(t, g = null, sez = null) {
-  erroreModal.value = ''
-  garaTorneoId.value = t.id
+  // il form e il salvataggio stanno nel componente ModalGara
+  garaTorneo.value = t
   garaDaModificare.value = g
   garaSezione.value = sez || null
-  // Con una sola categoria iscritta la si pre-seleziona: il backend la dedurrebbe comunque, ma
-  // vederla scritta nel modal evita la sorpresa di una gara finita in un foglio non previsto.
-  // Con piu' d'una si parte vuoti: scegliere noi sarebbe mettere la gara nel foglio sbagliato.
-  const iscritte = categorieDel(t)
-  const unaSola = iscritte.length === 1 ? Number(iscritte[0].id) : null
-  // La sezione in cui si sta lavorando vince sul "una sola": aggiungere una gara dentro i Pulcini
-  // vuol dire metterla nei Pulcini, anche se il torneo ne iscrive altre due. Non vale per la
-  // sezione "Senza categoria", che di una categoria non ha niente
-  const diSezione = sez && sez.catId && sez.catId !== '__nessuna__' ? Number(sez.catId) : null
-  formGara.value = g
-    ? {
-        categoria_id: g.categoria_id ? Number(g.categoria_id) : (diSezione || unaSola),
-        numero: g.numero, avversario: g.avversario || '', data: g.data || '', ora: g.ora || '',
-        ora_appuntamento: g.ora_appuntamento || '', campo: g.campo || '',
-        indirizzo: g.indirizzo || '', note: g.note || ''
-      }
-    : {
-        categoria_id: diSezione || unaSola,
-        numero: null, avversario: '', data: t.data_inizio || '', ora: '',
-        ora_appuntamento: '', campo: '', indirizzo: '', note: ''
-      }
   modalGara.value = true
 }
 
-async function salvaGara() {
-  erroreModal.value = ''
-  // Il controllo sta anche qui, e non solo nel backend, per non far premere "Salva" per niente:
-  // con piu' categorie iscritte la gara senza categoria verrebbe rifiutata comunque
-  const disponibili = categorieDelTorneoGara()
-  if (disponibili.length > 1 && !formGara.value.categoria_id) {
-    erroreModal.value = "Indica a quale categoria appartiene la gara: il torneo ne ha " + disponibili.length
-    return
-  }
-  salvataggio.value = true
-  const tid = garaTorneoId.value
-  try {
-    const corpo = {
-      categoria_id: formGara.value.categoria_id ? Number(formGara.value.categoria_id) : null,
-      numero: formGara.value.numero ? Number(formGara.value.numero) : null,
-      avversario: formGara.value.avversario || null,
-      data: formGara.value.data || null,
-      ora: formGara.value.ora || null,
-      ora_appuntamento: formGara.value.ora_appuntamento || null,
-      campo: formGara.value.campo || null,
-      indirizzo: formGara.value.indirizzo || null,
-      note: formGara.value.note || null
-    }
-    if (garaDaModificare.value) {
-      await modificaGaraTorneo(tid, garaDaModificare.value.id, corpo)
-    } else {
-      await aggiungiGaraTorneo(tid, corpo)
-    }
-    modalGara.value = false
-    await ricaricaConCalendarioAperto(tid, garaSezione.value)
-  } catch (e) {
-    erroreModal.value = e.response?.data?.detail || 'Errore nel salvataggio della gara'
-  } finally {
-    salvataggio.value = false
-  }
+// Il modal emette 'salvata' con il torneo e la sezione da cui si lavorava: qui si chiude il modal
+// e si riapre il calendario ESATTAMENTE dove era, con il dato nuovo
+async function garaSalvata({ torneoId, sezione }) {
+  modalGara.value = false
+  await ricaricaConCalendarioAperto(torneoId, sezione)
 }
 
 async function eliminaGara(t, g, sez = null) {
@@ -1608,224 +993,20 @@ async function ricaricaConCalendarioAperto(torneoId, sez = null) {
 }
 
 // ------------------------------------------------------- convocazione di una gara di torneo
-// Il meccanismo dei convocati non e' importabile da Convocazioni.vue: quella pagina e' una SFC da 3703
-// righe senza nessun export e con 1484 righe di CSS scoped. Qui si riprende la stessa IDEA (chi e'
-// convocato, in che ordine, chi e' segnato assente) in una forma proporzionata a una gara sola.
-//
-// Cio' che NON si rifà qui: i dati logistici. Avversario, campo, indirizzo, appuntamento e inizio gara
-// li scrive il backend copiandoli dalla riga di tornei_gare, quindi il calendario resta l'unica fonte
-// e non esiste un secondo posto dove correggere l'orario della domenica.
-
-function categoriaDellaGara(t, g) {
-  // La stessa regola del backend, anticipata qui solo per non far aprire un modal che verrebbe rifiutato:
-  // con piu' categorie iscritte e la gara senza categoria, scegliere noi significherebbe convocare i
-  // Pulcini per la gara degli Esordienti. Il backend risponde 400 e qui si dice perche' il pulsante e'
-  // spento, invece di lasciarlo premere per niente
-  if (g && g.categoria_id) return Number(g.categoria_id)
-  const iscritte = categorieDel(t)
-  return iscritte.length === 1 ? Number(iscritte[0].id) : null
-}
-
-const convNonConvocati = computed(() => {
-  const q = convRicerca.value.trim().toLowerCase()
-  return convRoster.value
-    .filter(p => !convConvocati.value.includes(p.id))
-    .filter(p => !q || (`${p.cognome} ${p.nome}`).toLowerCase().includes(q))
-    .sort((a, b) => String(a.cognome).localeCompare(String(b.cognome), 'it', { sensitivity: 'base' }))
-})
-
-const convConvocatiDettaglio = computed(() =>
-  convConvocati.value
-    .map((pid, i) => ({ persona: convRoster.value.find(p => p.id === pid), posizione: i + 1 }))
-    .filter(x => x.persona))
-
-// L'etichetta della categoria della gara, cercata nelle categorie caricate dalla pagina. Passare a
-// etichettaCategoria un oggetto costruito a mano con solo l'id darebbe un'intestazione vuota, e il modal
-// della convocazione senza dire PER QUALE categoria si sta scrivendo e' esattamente il tipo di foglio
-// plausibile e falso contro cui questo progetto si difende
-const convEtichettaCategoria = computed(() => {
-  const catId = categoriaDellaGara(convTorneo.value, convGara.value)
-  if (!catId) return 'categoria da assegnare'
-  const c = categorie.value.find(x => String(x.id) === String(catId))
-  return c ? etichettaCategoria(c) : 'categoria ' + catId
-})
-
-async function apriConvocazione(t, g, sez = null) {
-  erroreConv.value = ''
-  confermaConv.value = ''
-  convRicerca.value = ''
-  convGara.value = g
+// Il meccanismo dei convocati sta nel componente ModalConvocazione: qui restano l'apertura, che
+// passa torneo, gara e sezione, e la chiusura post-salvataggio.
+function apriConvocazione(t, g, sez = null) {
   convTorneo.value = t
+  convGara.value = g
   convSezione.value = sez || null
-  convId.value = null
-  convNota.value = ''
-  convConvocati.value = []
-  convAssenti.value = []
-  convRoster.value = []
   modalConv.value = true
-  convCaricamento.value = true
-
-  const catId = categoriaDellaGara(t, g)
-  try {
-    // Il roster della categoria della gara, non quella della sezione: sono la stessa cosa finche' la
-    // gara ha una categoria, e quando non ce l'ha qui si ferma con un messaggio invece di proporre i
-    // ragazzi di una categoria a caso
-    const res = await getPersone(catId)
-    convRoster.value = (res.data || []).slice().sort((a, b) =>
-      String(a.cognome).localeCompare(String(b.cognome), 'it', { sensitivity: 'base' }))
-
-    // Se il foglio esiste gia' si riparte da quello che c'e' in banca dati: aprire la convocazione di
-    // una gara gia' convocata e premere Salva senza toccare niente NON deve azzerare i convocati
-    const esistente = await getConvocazioneDiGaraTorneo(g.id)
-    const foglio = (esistente.data || [])[0]
-    if (foglio) {
-      convId.value = foglio.id
-      convNota.value = foglio.note || ''
-      const det = await getConvocazione(foglio.id)
-      const gara = (det.data.gare || [])[0]
-      const lista = (gara?.giocatori || []).slice().sort((a, b) => a.posizione - b.posizione)
-      convConvocati.value = lista.map(x => x.persona_id)
-      convAssenti.value = lista.filter(x => x.non_presente).map(x => x.persona_id)
-      // Un ragazzo convocato e poi uscito dalla categoria non e' piu' nel roster: tenerlo lo mostrerebbe
-      // come "senza nome" e salvarlo lo riconsegnerebbe al backend come se ci fosse ancora
-      convConvocati.value = convConvocati.value.filter(pid => convRoster.value.some(p => p.id === pid))
-    }
-  } catch (e) {
-    erroreConv.value = e.response?.data?.detail || 'Impossibile caricare la convocazione'
-  } finally {
-    convCaricamento.value = false
-  }
 }
 
-function convoca(personaId) {
-  if (!convConvocati.value.includes(personaId)) convConvocati.value.push(personaId)
-}
-
-function togliConvocato(personaId) {
-  convConvocati.value = convConvocati.value.filter(pid => pid !== personaId)
-  convAssenti.value = convAssenti.value.filter(pid => pid !== personaId)
-}
-
-function scambiaAssente(personaId) {
-  convAssenti.value = convAssenti.value.includes(personaId)
-    ? convAssenti.value.filter(pid => pid !== personaId)
-    : [...convAssenti.value, personaId]
-}
-
-function spostaConvocato(indice, verso) {
-  const j = indice + verso
-  if (j < 0 || j >= convConvocati.value.length) return
-  const arr = convConvocati.value.slice()
-  ;[arr[indice], arr[j]] = [arr[j], arr[indice]]
-  convConvocati.value = arr
-}
-
-async function salvaConvocazione() {
-  erroreConv.value = ''
-  confermaConv.value = ''
-  const t = convTorneo.value
-  const g = convGara.value
-  const catId = categoriaDellaGara(t, g)
-  if (!catId) {
-    erroreConv.value = 'Questa gara non ha una categoria e il torneo ne ha piu\' di una: assegnala dal calendario prima di convocare'
-    return
-  }
-  convSalvataggio.value = true
-  const giocatori = convConvocati.value.map((pid, i) => ({
-    persona_id: pid,
-    // posizione = indice+1, ricalcolata qui come fa la pagina Convocazioni: non e' il numero di maglia,
-    // e' l'ordine del foglio. Il backend la ricalcola comunque, ma mandarla coerente evita che un client
-    // diverso possa lasciare buchi
-    posizione: i + 1,
-    non_presente: convAssenti.value.includes(pid)
-  }))
-  const corpo = { categoria_id: catId, tornei_gara_id: g.id, data_inizio: g.data || t.data_inizio,
-                 note: convNota.value || null, giocatori }
-  try {
-    // Due scritture, perche' POST e' idempotente: se il foglio esiste gia' RESTITUISCE l'id esistente
-    // senza applicare i giocatori (e' cio' che impedisce a un doppio click di creare un secondo foglio).
-    // Il salvataggio vero deve quindi passare dal PUT in ogni caso.
-    const creato = await creaConvocazioneTorneo(corpo)
-    convId.value = creato.data.id
-    await salvaConvocazioneTorneo(convId.value, corpo)
-    modalConv.value = false
-    await ricaricaConCalendarioAperto(t.id, convSezione.value)
-  } catch (e) {
-    erroreConv.value = e.response?.data?.detail || 'Errore nel salvataggio della convocazione'
-  } finally {
-    convSalvataggio.value = false
-  }
-}
-
-/**
- * Il foglio di convocazione di questa gara di torneo, in PDF.
- *
- * E' LO STESSO DOCUMENTO della pagina Convocazioni: chiama `esportaFoglioConvocazione`, non una copia
- * scritta qui. Un torneo ha una gara per foglio, quindi la `gare` e' un array di uno, e i dati logistici
- * si prendono da `convGara` (la riga di `tornei_gare`) con gli STESSI accoppiamenti che scrive il backend
- * nel foglio: `appuntamento`<-`ora_appuntamento` e `inizio_gara`<-`ora`. Scambiarli qui darebbe un foglio
- * con l'ora del ritrovo al posto del calcio d'inizio, e nel PDF dei calendari e' gia' successo.
- *
- * Cosa si esporta: QUELLO CHE C'E' A SCHERMO, non una rilettura dal database. Il pulsante sta accanto a
- * "Salva convocazione" proprio per questo: chi esporta ha davanti la lista che sta per uscire. Se il
- * documento rileggesse il DB, un mister che aggiunge un ragazzo e stampa senza salvare si ritroverebbe in
- * chat un foglio diverso da quello che ha visto, cioe' un documento plausibile e falso. La pagina
- * Convocazioni fa gia' cosi' (esporta `convocazione.value`, non un GET fresco).
- *
- * Perche' `etichettaAllenatori` e' vuota: la riga "Allenatore" del weekend legge i responsabili della
- * partita, e una gara di torneo non li ha (il backend scrive `allenatore = None`). Il referente del
- * torneo NON viene messo qui per scelta del titolare: il suo posto e' la colonna Mister del calendario
- * tornei, che esce da un altro documento. Il foglio uscira' quindi con "Allenatore  —".
- */
-async function esportaConvocazionePDF(formato = 'pdf') {
-  const t = convTorneo.value
-  const g = convGara.value
-  if (!g) return
-  const catId = categoriaDellaGara(t, g)
-  // L'oggetto categoria vero, non uno costruito a mano con solo l'id: il foglio ci scrive
-  // `nome + anno` sotto il titolo, e un'etichetta vuota sarebbe un foglio senza destinatario
-  const categoria = catId ? (categorie.value.find(x => String(x.id) === String(catId)) || null) : null
-  convExport.value = true
-  try {
-    await esportaFoglioConvocazione({
-      convocazione: {
-        // Stessa regola del salvataggio: la data della gara, e se l'organizzatore non l'ha messa quella
-        // del torneo. Il foglio a schermo e il foglio salvato devono avere la stessa data
-        data_inizio: g.data || t?.data_inizio || null,
-        data_fine: null,
-        note: convNota.value || '',
-        // Una gara sola: il foglio di convocazione di una gara di torneo copre quella gara
-        gare: [{
-          numero: 1,
-          // `avversario` e' il titolo del blocco, come `gara` lo e' per il weekend: senza, il foglio non
-          // dice nemmeno contro chi si gioca
-          gara: g.avversario || `Gara ${g.numero || 1}`,
-          data: g.data,
-          campo: g.campo,
-          indirizzo: g.indirizzo,
-          // Orari senza secondi su ENTRAMBI i campi del foglio: qui il 25/11/2026 il titolare ha visto
-          // "13:45:00" nell'appuntamento, e il difetto era esattamente una riga di questa coppia che
-          // normalizzava e l'altra no (in Convocazioni.vue). La stessa regola va applicata alle due
-          // meta', altrimenti la prossima che diverge non la vede nessuno.
-          appuntamento: senzaSecondi(g.ora_appuntamento),
-          inizio_gara: senzaSecondi(g.ora),
-          // array di persona_id, come lo aspetta `buildRows`; `.slice()` perche' il foglio non tocchi
-          // l'ordine del modal (lo riordina in base ai cognomi, e a schermo deve restare il nostro)
-          giocatori: convConvocati.value.slice()
-        }]
-      },
-      persone: convRoster.value,
-      societa: societaAttiva.value,
-      categoria,
-      stagione: stagioneCorrente.value,
-      etichettaAllenatori: () => '',
-      // Il formato non tocca il foglio: il modal esporta cio' che c'e' a schermo, e la JPEG esce dai
-      // byte dello stesso identico documento che uscirebbe in PDF
-      formato
-    })
-  } finally {
-    convExport.value = false
-  }
+// Il modal emette 'salvata' con il torneo e la sezione: qui si chiude il modal e si riapre il
+// calendario ESATTAMENTE dove era, con il foglio nuovo
+async function convocazioneSalvata({ torneoId, sezione }) {
+  modalConv.value = false
+  await ricaricaConCalendarioAperto(torneoId, sezione)
 }
 
 // ------------------------------------------------------- esportazione PDF

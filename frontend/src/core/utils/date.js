@@ -76,3 +76,13 @@ export function senzaSecondi(valore) {
   if (!m) return testo
   return m[1] + testo.slice(m[0].length)
 }
+
+// '2026-12-07' -> '07/12/2026'. La data arriva dal backend gia' in forma ISO (colonna DATE), quindi
+// si riscrive a pezzi senza passare da Date: new Date('2026-12-07') e' UTC e per un testo che e'
+// gia' la data e' solo un giro in cui cadere. Se non ha la forma di tre pezzi, restituisce l'input.
+// (Spostata qui da Tornei.vue: la usavano la pagina e il modal della convocazione, due copie.)
+export function formatoData(d) {
+  if (!d) return ''
+  const p = String(d).slice(0, 10).split('-')
+  return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : d
+}

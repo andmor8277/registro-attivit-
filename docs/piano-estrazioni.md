@@ -59,22 +59,39 @@ futuro ui_convocazioni.cjs.
 
 ## 4. Tornei.vue (2436) — le 3 modali inline
 
-Le modali, con i loro flag e righe (aggiornare se il file cambia):
-- riga ~374: `modalTorneo` — nuovo/modifica torneo
-- riga ~498: `modalGara` — nuova/modifica gara
-- riga ~580: `modalConv` (classe `modal-conv`) — convocazioni
+**FATTO (07/12/2026).** Tre componenti, non uno con tab: le tre modali non condividono quasi
+nulla (stato, API e lifecycle separati). Pattern TorneoInternoModal: props `show` + dati,
+`watch` su `show` che costruisce il form, `defineEmits`, blocco `<style>` proprio (lo scoped
+NON attraversa i confini di componente — la classe del bug "modale invisibile"; la base
+`.modal-overlay` arriva da global.css, fase A del punto 1).
 
-Note per chi esegue (sessione fresca):
-- pattern da seguire: TorneoInternoModal.vue (props `show`/`categoriaId`, emit `close`/`creato`,
-  blocco <style> proprio). La base `.modal-overlay` ora arriva da global.css: nel componente
-  estratto restano SOLO le varianti (vedi il commento in TorneoInternoModal.vue).
-- le tre modali condividono lo stato del componente (torneo in modifica, gare, convocati):
-  valutare se estrarle in UN componente con tab o in tre, leggendo prima quanto stato
-  condividono davvero -- non estrarre a priori in tre se poi si passano 15 props.
-- verifica: controllo_template + controllo_identificatori sui nuovi file, build, e le suite
-  API esistenti (test_tornei_categorie.sh, test_tornei_mister.sh) devono restare verdi; sonda
-  browser su /tornei/<cat> con le tre modali aperte (screenshot) prima e dopo.
-- obiettivo: Tornei.vue a ~1500 righe; il grosso del taglio viene dal CSS che segue le modali.
+- `features/partite/ModalTorneo.vue` — props `show, torneo, sezioneCatId, categorie,
+  categorieOperative, categoriaFiltro`; emits `close, salvata(msg), iscrizione-cambiata(msg)`.
+  Porta con se' tutto il blocco Mister (computed + `caricaMister` + watch su `categorie_id`) e
+  le rotte iscrivi/rimuovi categoria. Il padre mantiene `torneoDaModificare` come prop e dopo
+  `iscrizione-cambiata` fa `ricaricaTorneoInModifica()`: la prop fluisce giu', il form NON va
+  ricostruito (watch solo su `show`).
+- `features/partite/ModalGara.vue` — props `show, torneo, gara, sezione, categorie`; emits
+  `close, salvata({torneoId, sezione})` -> il padre chiude e fa `ricaricaConCalendarioAperto`.
+- `features/partite/ModalConvocazione.vue` — stesso contratto di ModalGara; porta il foglio di
+  convocazione (`esportaFoglioConvocazione`, il modulo UNICO condiviso col weekend) e
+  `senzaSecondi`. `confermaConv` era morta (mai letta nel template): eliminata, non spostata.
+- Funzioni pure in `core/utils/tornei.js` (`etichettaCategoria`, `categorieDel`,
+  `categoriaDellaGara` — quest'ultima serve anche al calendario della pagina, quindi sta nel
+  modulo e non nel componente) e `formatoData` in `core/utils/date.js`. Test:
+  `test_tornei_utils.sh` (18 asserzioni, in suite).
+- `salvataggio`/`erroreModal` avevano ZERO usi nella pagina: si spostano interamente nei
+  componenti. `gareDel` resta nel padre (serve a `esportaPDF`); il `togliCategoria` del
+  componente si fetcha le gare da solo via `getTorneo` (un GET in piu' solo a cache calda).
+
+Tornei.vue 2436 -> 1619 righe. Verifica: controllo_template + controllo_identificatori verdi
+sui 6 file toccati, build ok, `test_tornei_utils.sh` 18/0, suite API `test_tornei_categorie.sh`
+60/0 + `test_tornei_mister.sh` 40/0, browser `verifica_ui_tornei.sh` 155/0 +
+`verifica_ui_convocazioni_torneo.sh` 71/0 (console vuota), piu' sonda CDP sul percorso che i
+test non coprono (crea torneo -> iscrivi categoria -> togli -> elimina): 17/0. Nota della
+sonda: dopo aver tolto la categoria del filtro pagina il modal si chiude da solo, perche' il
+torneo esce dalla lista filtrata — comportamento preesistente di `ricaricaTorneoInModifica`,
+non un difetto dell'estrazione.
 
 ## 5. Backend tornei.py (1042) — calendario in modulo puro
 
