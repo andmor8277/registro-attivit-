@@ -474,3 +474,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Schede Valutative: colonna Giocatore fissa durante lo scroll, filtro per gruppi, export PDF e JPEG
+
+## [7.22.0] - 2026-12-07
+
+### Added
+- Torneo del giorno: dal registro presenze a squadre equilibrate e calendario andata, con portieri uno per squadra e bilanciamento sulle schede valutative

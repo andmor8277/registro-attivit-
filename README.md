@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.21.0**.
+La versione attuale è **v7.22.0**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -108,6 +108,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.22.0 (2026-12-07)
+
+- Torneo del giorno: dal registro presenze a squadre equilibrate e calendario andata, con portieri uno per squadra e bilanciamento sulle schede valutative
 ### 🎉 Novità v7.21.0 (2026-12-07)
 
 - Schede Valutative: colonna Giocatore fissa durante lo scroll, filtro per gruppi, export PDF e JPEG
