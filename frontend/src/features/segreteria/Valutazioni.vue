@@ -36,6 +36,39 @@
       <span class="legend-item"><span class="legend-dot dot-3"></span> 3 — Avanzato</span>
     </div>
 
+    <div class="toolbar">
+      <!-- Il filtro e' client-side: GET /persone/ porta gia' gruppo_id in tutte le righe, e le voci
+           senza id (stringhe legacy, come in Registro.vue) non sono filtrabili quindi non si offrono -->
+      <div v-if="gruppi.length" class="filtro-gruppi">
+        <label class="filtro-label" for="filtro-gruppo">Gruppo</label>
+        <select id="filtro-gruppo" v-model="gruppoSelezionato" class="filtro-select">
+          <option value="">Tutti i gruppi</option>
+          <option v-for="g in gruppi" :key="g.id" :value="String(g.id)">{{ g.nome }}</option>
+        </select>
+      </div>
+      <div class="toolbar-spacer"></div>
+      <button class="btn-esporta" :disabled="esportando" @click="esportaValutazioni('pdf')"
+              title="Esporta le valutazioni visibili in PDF (A4 orizzontale)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+          <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/>
+        </svg>
+        <span>{{ esportando ? 'Genero…' : 'Schede valutative (PDF)' }}</span>
+      </button>
+      <!-- La JPEG e' L'IMMAGINE dello stesso PDF: parte dai byte del documento, non da un secondo
+           documento. Il bivio formato sta solo alla consegna, come in Tornei/Convocazioni -->
+      <button class="btn-esporta secondario" :disabled="esportando" @click="esportaValutazioni('jpeg')"
+              title="Esporta le valutazioni visibili come immagine (JPEG)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+          <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+          <circle cx="8.5" cy="8.5" r="1.5"/>
+          <polyline points="21 15 16 10 5 21"/>
+        </svg>
+        <span>{{ esportando ? 'Genero…' : 'Schede valutative (immagine)' }}</span>
+      </button>
+    </div>
+
     <div v-if="loading" class="loading-wrap">
       <div class="spinner"></div>
       <span>Caricamento...</span>
@@ -53,7 +86,7 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(row, idx) in righe" :key="row.persona_id" :class="{ 'row-empty': !row.valutazione_id }">
+          <tr v-for="(row, idx) in righeFiltrate" :key="row.persona_id" :class="{ 'row-empty': !row.valutazione_id }">
             <td class="td-player">
               <span class="player-cognome">{{ row.cognome }}</span>
               <span class="player-nome">{{ row.nome }}</span>
@@ -89,8 +122,8 @@
       </table>
     </div>
 
-    <div v-if="righe.length === 0 && !loading" class="empty-state">
-      <span>Nessun giocatore trovato</span>
+    <div v-if="righeFiltrate.length === 0 && !loading" class="empty-state">
+      <span>{{ gruppoSelezionato ? 'Nessun giocatore nel gruppo selezionato' : 'Nessun giocatore trovato' }}</span>
     </div>
   </div>
 </template>
@@ -98,12 +131,17 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { getPersone, getCategorie, getValutazioni, updateValutazione, createValutazione } from '../../api/index.js'
+import { getPersone, getCategorie, getValutazioni, updateValutazione, createValutazione, getGruppi, saveOrSharePdf, saveOrShareJpeg } from '../../api/index.js'
+import { jsPDF } from 'jspdf'
+// le pagine sono chunk caricati al bisogno, e senza questa riga doc.autoTable e' undefined. E' un
+// side-effect: l'import registra il plugin sull'istanza jsPDF
+import 'jspdf-autotable'
+import { intestazionePdf, BASE_TABELLA } from '../../core/utils/pdfTHOF.js'
 import { useStore } from '../../store.js'
 
 const router = useRouter()
 const route = useRoute()
-const { setCategoria } = useStore()
+const { setCategoria, societaAttiva } = useStore()
 const categoriaId = computed(() => parseInt(route.params.id))
 const categoria = ref(null)
 const loading = ref(true)
@@ -123,6 +161,24 @@ const colonne = [
 ]
 
 const righe = ref([])
+const gruppi = ref([])
+const gruppoSelezionato = ref('')
+const esportando = ref(false)
+
+// Il filtro gruppi e' tutta roba client-side: GET /persone/ include gia' gruppo_id in ogni riga,
+// quindi filtrare qui non tocca il backend e l'export esporta cio' che c'e' a schermo.
+// Le voci gruppo senza id (stringhe legacy, stesso pattern di Registro.vue) non sono filtrabili:
+// escluse dal select invece di essere opzioni che non fanno nulla.
+const righeFiltrate = computed(() => {
+  if (!gruppoSelezionato.value) return righe.value
+  const id = parseInt(gruppoSelezionato.value, 10)
+  return righe.value.filter(r => r.gruppo_id === id)
+})
+
+const gruppoNome = computed(() => {
+  const g = gruppi.value.find(x => String(x.id) === gruppoSelezionato.value)
+  return g ? g.nome : ''
+})
 
 onMounted(async () => {
   await Promise.all([loadCategoria(), loadDati()])
@@ -144,13 +200,19 @@ async function loadCategoria() {
 async function loadDati() {
   loading.value = true
   try {
-    const [personeRes, valutazioniRes] = await Promise.all([
+    const [personeRes, valutazioniRes, gruppiRes] = await Promise.all([
       getPersone(categoriaId.value),
-      getValutazioni(categoriaId.value).catch(() => [])
+      getValutazioni(categoriaId.value).catch(() => []),
+      getGruppi(categoriaId.value).catch(() => [])
     ])
 
     const persone = Array.isArray(personeRes) ? personeRes : (personeRes?.data || [])
     const valutazioni = Array.isArray(valutazioniRes) ? valutazioniRes : (valutazioniRes?.data || [])
+    const gs = Array.isArray(gruppiRes) ? gruppiRes : (gruppiRes?.data || [])
+    // solo gruppi con id: una stringa legacy non ha nulla su cui filtrare
+    gruppi.value = gs
+      .filter(g => g && typeof g === 'object' && g.id != null)
+      .map(g => ({ id: g.id, nome: g.nome }))
 
     const valMap = {}
     for (const v of valutazioni) {
@@ -163,6 +225,7 @@ async function loadDati() {
         persona_id: p.id,
         cognome: p.cognome,
         nome: p.nome,
+        gruppo_id: p.gruppo_id ?? null,
         valutazione_id: v.id || null,
         note: v.note || '',
       }
@@ -225,6 +288,67 @@ async function setNote(row, value) {
     }
   } catch (e) {
     console.error(e)
+  }
+}
+
+/**
+ * L'export e' UN solo documento jsPDF: la JPEG e' L'IMMAGINE dello stesso PDF (stesso `doc`), il
+ * bivio formato sta solo alla consegna, come in Tornei/Convocazioni. Esporta cio' che c'e' a schermo
+ * (`righeFiltrate`), non una rilettura dal DB: se un filtro e' attivo il PDF lo dichiara da solo,
+ * perche' il file parte in chat e chi lo riceve non ha visto lo schermo di chi l'ha generato.
+ * La forma e' quella condivisa di pdfTHOF.js (intestazionePdf + BASE_TABELLA, landscape perche'
+ * BASE_TABELLA.tableWidth=260 richiede i 297mm del foglio orizzontale).
+ */
+async function esportaValutazioni(formato) {
+  if (esportando.value) return
+  esportando.value = true
+  try {
+    const jpeg = formato === 'jpeg'
+    const nomeSocieta = societaAttiva.value?.nome || ''
+    // Il nome della societa' in coda al titolo, come nel weekend e nei tornei: il file parte in chat
+    // e arriva a persone di altre societa'
+    const conSocieta = t => (nomeSocieta ? `${t} - ${nomeSocieta}` : t)
+    const titolo = conSocieta('Schede Valutative')
+    const oggi = new Date().toLocaleDateString('it-IT')
+    const nomeCat = categoria.value
+      ? (categoria.value.anno ? `${categoria.value.anno} - ${categoria.value.nome}` : categoria.value.nome)
+      : ''
+    const conFiltro = Boolean(gruppoSelezionato.value)
+    const sottotitolo = [nomeCat, `Generato il ${oggi}`].filter(Boolean).join(' | ')
+    const avviso = conFiltro ? `ATTENZIONE: solo il gruppo ${gruppoNome.value}, non tutta la categoria` : undefined
+
+    const doc = new jsPDF({ orientation: 'landscape' })
+    const y = intestazionePdf(doc, { titolo, sottotitolo, avviso })
+
+    // 12 colonne in 260mm: Giocatore 34 + 10 skill da 16.8 + Note 58 = 260
+    const columnStyles = { 0: { cellWidth: 34, fontStyle: 'bold' }, 11: { cellWidth: 58 } }
+    colonne.forEach((c, i) => { columnStyles[i + 1] = { cellWidth: 16.8, halign: 'center' } })
+
+    doc.autoTable({
+      ...BASE_TABELLA,
+      startY: y,
+      head: [['Giocatore', ...colonne.map(c => c.label), 'Note']],
+      body: righeFiltrate.value.map(r => [
+        `${r.cognome} ${r.nome}`,
+        ...colonne.map(c => r[c.key] ?? ''),
+        r.note || ''
+      ]),
+      columnStyles
+    })
+
+    // Nome file che dice cosa c'e' dentro: la categoria, e il gruppo se il filtro era attivo.
+    // Gli altri caratteri illegali li toglie sanitizeFilename dentro saveOrSharePdf
+    const pulito = s => String(s || '').replace(/[^\w]+/g, '_').replace(/^_+|_+$/g, '')
+    const nomeFile = `Schede_Valutative_${pulito(nomeCat)}${conFiltro ? '_' + pulito(gruppoNome.value) : ''}.pdf`
+    if (jpeg) {
+      await saveOrShareJpeg(doc, nomeFile, titolo)
+    } else {
+      await saveOrSharePdf(doc, nomeFile, titolo)
+    }
+  } catch (e) {
+    console.error(e)
+  } finally {
+    esportando.value = false
   }
 }
 </script>
@@ -373,6 +497,63 @@ async function setNote(row, value) {
 .dot-2 { background: #f59e0b; }
 .dot-3 { background: #22c55e; }
 
+/* Toolbar: il filtro gruppi a sinistra, i due pulsanti di export a destra. Stessi stili dei
+   pulsanti di Tornei/Convocazioni (.btn-esporta): la stessa azione deve sembrare la stessa azione */
+.toolbar {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+  animation: fadeSlideIn 0.6s ease-out 0.15s both;
+}
+
+.toolbar-spacer { flex: 1 1 auto; }
+
+.filtro-gruppi {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.filtro-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
+}
+
+.filtro-select {
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 0.8125rem;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.filtro-select:focus {
+  outline: none;
+  border-color: var(--color-primary);
+}
+
+.btn-esporta {
+  display: inline-flex; align-items: center; gap: 0.3125rem;
+  padding: 0.3125rem 0.625rem; border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--color-border-strong); background: var(--color-surface);
+  color: var(--color-text-secondary); font-size: 0.75rem; font-weight: 600; cursor: pointer;
+}
+.btn-esporta:hover:not(:disabled) { border-color: var(--color-primary); color: var(--color-primary); background: var(--color-primary-soft); }
+.btn-esporta:disabled { opacity: 0.5; cursor: not-allowed; }
+/* La JPEG e' l'immagine dello stesso PDF: bordo tratteggiato come le altre pagine, per dire
+   "stesso documento, altra consegna" */
+.btn-esporta.secondario { border-style: dashed; }
+
 .loading-wrap {
   position: relative;
   z-index: 1;
@@ -401,7 +582,10 @@ async function setNote(row, value) {
 .table-container {
   position: relative;
   z-index: 1;
-  overflow-x: auto;
+  /* Scroll orizzontale (12 colonne) E verticale: la testa e la colonna Giocatore restano fisse,
+     scorre solo il corpo. Il tetto lascia spazio a header + legend + toolbar */
+  overflow: auto;
+  max-height: calc(100vh - 330px);
   background: var(--color-surface);
   backdrop-filter: blur(10px);
   border: 1px solid var(--color-border);
@@ -411,7 +595,10 @@ async function setNote(row, value) {
 
 .val-table {
   width: 100%;
-  border-collapse: collapse;
+  /* separate, non collapse: i bordi delle celle sticky (th-player/td-player) con collapse vengono
+     persi durante lo scroll e la colonna fissa sembra senza fondo */
+  border-collapse: separate;
+  border-spacing: 0;
   min-width: 1100px;
 }
 
@@ -428,12 +615,20 @@ async function setNote(row, value) {
   white-space: nowrap;
   position: sticky;
   top: 0;
+  z-index: 1;
 }
 
-.th-player {
+.val-table th.th-player {
   text-align: left;
   padding-left: 1rem;
   min-width: 160px;
+  /* Colonna fissa a sinistra: sticky su ENTRAMBI gli assi (top ereditato dalla regola th),
+     z-index sopra le celle skill e background opaco, o il corpo scorre sotto. La specificita'
+     conta: .val-table th (0,1,1) batte .th-player (0,1,0) e il suo z-index verrebbe ignorato */
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  border-right: 1px solid var(--color-border);
 }
 
 .th-skill {
@@ -451,9 +646,20 @@ async function setNote(row, value) {
   vertical-align: middle;
 }
 
-.td-player {
+.val-table td.td-player {
   text-align: left;
   padding-left: 1rem;
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--color-surface);
+  border-right: 1px solid var(--color-border);
+}
+
+/* L'hover della riga deve arrivare anche sulla cella fissa: con background proprio opaco,
+   altrimenti resta bianca mentre il resto della riga si colora */
+.val-table tbody tr:hover .td-player {
+  background: var(--color-slate-soft);
 }
 
 .player-cognome {
@@ -569,6 +775,10 @@ async function setNote(row, value) {
   .legend {
     flex-wrap: wrap;
     gap: 0.75rem;
+  }
+  /* Su mobile la header e' piu' compatta: il container puo' avere piu' altezza */
+  .table-container {
+    max-height: calc(100vh - 280px);
   }
 }
 </style>

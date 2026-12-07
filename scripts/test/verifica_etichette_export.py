@@ -7,20 +7,22 @@ perche' le etichette erano derivate in quattro modi diversi ("Immagine", "Esport
 e il non-italiano "Immagine la selezione"). Un rinomino fatto a mano su una meta' sola delle coppie
 non rompe nessun test e nessun build: e' la stessa classe del drift del README. Qui diventa rossa.
 
-Abbina ogni pulsante JPEG al pulsante PDF piu' vicino che lo precede: nelle tre pagine la coppia e'
-scritta adiacente (il gemello JPEG sta subito sotto il suo PDF, con un commento in mezzo).
+Abbina ogni pulsante JPEG al pulsante PDF piu' vicino che lo precede: nelle quattro pagine la
+coppia e' scritta adiacente (il gemello JPEG sta subito sotto il suo PDF, con un commento in mezzo).
 """
 import re
 import sys
 
-DIR = '/home/andrea/Documenti/opencode-project/registro_presenze/frontend/src/features/partite/'
-PAGINE = ['Tornei.vue', 'Convocazioni.vue', 'ProgrammazionePartite.vue']
-# Le 9 coppie, nell'ordine in cui compaiono. Il conteggio e' asserito: un pulsante in piu' o in
-# meno (uno rimosso "perche' tanto c'e' l'altro") deve essere rosso, non un verde con 8 coppie.
+BASE = '/home/andrea/Documenti/opencode-project/registro_presenze/frontend/src/features/'
+PAGINE = ['partite/Tornei.vue', 'partite/Convocazioni.vue', 'partite/ProgrammazionePartite.vue',
+          'segreteria/Valutazioni.vue']
+# Le 10 coppie, nell'ordine in cui compaiono. Il conteggio e' asserito: un pulsante in piu' o in
+# meno (uno rimosso "perche' tanto c'e' l'altro") deve essere rosso, non un verde con 9 coppie.
 AMBITI = ['Tutti i tornei', 'Selezione', 'Calendario categoria', 'Calendario torneo',
           'Foglio convocazione',            # Tornei.vue  (5)
           'Foglio convocazione',            # Convocazioni.vue
-          'Calendario weekend', 'Gare genitori', 'Gare genitori']  # ProgrammazionePartite.vue
+          'Calendario weekend', 'Gare genitori', 'Gare genitori',  # ProgrammazionePartite.vue
+          'Schede valutative']              # Valutazioni.vue
 
 def etichetta(blocco):
     """L'etichetta leggibile del pulsante, QUALUNQUE sia la sua forma.
@@ -58,7 +60,7 @@ def pulsante(blocco):
 
 rosso, coppie = [], []
 for f in PAGINE:
-    t = open(DIR + f, encoding='utf-8').read()
+    t = open(BASE + f, encoding='utf-8').read()
     visti = []
     for m in re.finditer(r'<button\b[^>]*>(.*?)</button>', t, re.S):
         p = pulsante(m.group(0))
