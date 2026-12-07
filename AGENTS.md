@@ -5,6 +5,8 @@ Sistema di gestione multi-società per società sportive dilettantistiche (calci
 - **Dev server**: 192.168.178.133 (root, key `~/.ssh/id_ed25519_dev`)
 - **Prod server**: 192.168.178.132 (root, key `~/.ssh/id_ed25519_prod`)
 - **URL prod**: https://thof.crickethouse.mywire.org
+- **URL dev**: https://dev-thof.crickethouse.mywire.org
+- **Proxy davanti a tutto (confermato dal titolare il 7/12/2026)**: **Nginx Proxy Manager** (openresty) su **192.168.178.110**, pannello di amministrazione sulla **porta 81**. E' LUI che termina TLS e porta i certificati Let's Encrypt per `thof` (scadenza 23/2/2027) e `dev-thof` (scadenza 13/2/2027), e instrada per Host: `thof` → 132, `dev-thof` → 133:3000. Nessuna chiave SSH nostra apre il .110 (provate entrambe, `Permission denied`): le sue configurazioni si toccano solo dal pannello web. Porta 80 → 301 a HTTPS. Verifica rapida che il routing sia giusto: `docker logs registro_presenze-frontend-1` su PROD **non deve contenere** richieste con Host `dev-thof` (misurato 0 nei 7 giorni del 7/12). I record DDNS mywire.org hanno **TTL 120 s** e puntano entrambi all'IP pubblico corrente
 - **Path remoto**: `/opt/registro_presenze/`
 
 ## Stack
@@ -176,6 +178,7 @@ Vue 3 + Vite (frontend) | FastAPI + SQLAlchemy (backend) | PostgreSQL 16 | Docke
 - To add a new table/column: append idempotent block to `run_migrations()`.
 
 ## Architecture Gotchas
+- **"DEV non funziona" con ZERO richieste nei log = il problema e' PRIMA del server** (7/12/2026). Il titolare dice "dev non funziona"; i log nginx di DEV mostravano **nessuna sua richiesta da 4 giorni** (solo bot: probe `/.env`, `/.git`, Chrome 84), e ogni anello misurato era verde (DNS 12/12, proxy openresty su, certificati validi, container sani, guard-rail browser 309/0 con login e salvataggi reali). Il difetto si e' poi risolto da solo ("adesso ha ripreso a funzionare") ed e' stato **un buco DNS transitorio sul percorso risolutivo della LAN**: misurato in prima persona sulla postazione agent nello stesso intervallo (07:11 `getent` vuoto e `curl` 000 **istantaneo** = fallimento a livello DNS, non di rete; 07:12 tutto ok, 12/12 sonde). Regola di triage in tre passi, prima di toccare qualsiasi server: (1) **conta le richieste nei log nginx di DEV** — se il tentativo dell'utente non c'e', il server non e' stato raggiunto e cercare lì e' tempo perso; (2) distingui il fallimento **istantaneo** (DNS: "server non trovato", riprova dopo 2 minuti = il TTL dei record) da quello **con attesa** (rete/routing); (3) solo se le richieste CI sono, guarda i log dell'app. Attenzione al trappolone della shell: `getent hosts X | head -1 || echo NON_RISOLVE` non stampa mai il fallback perche' lo stato della pipeline e' quello di `head` — usare `getent hosts X; echo rc=$?`
 - **Multi-tenant**: every query filters by `societa_id` from the current user. Resource with `societa_id` enforceable by convention — `Allenatore` ora ha `societa_id` (migrato) e rispetta il filtro multi-tenant.
 - **Portieri cross-category**: `is_portieri=1` categories read attendance across all categories.
 - **Category hierarchy**: `parent_id` self-referencing FK on `categorie`. "Agonistica" and "Scuola Calcio" are parent groups. Under categories belong to Agonistica.
