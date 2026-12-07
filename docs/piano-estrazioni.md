@@ -8,18 +8,21 @@ Misura di partenza (dic 2026): 9 file sopra le 2000 righe; gli style block domin
 
 ## 1. CSS base delle modali in globale — elimina la CLASSE di bug di oggi
 
-`.modal-overlay`, `.modal`, `.modal-header`, `.modal-footer` sono duplicati nello style scoped
-di almeno 6 file (Registro, SchedaAllenamento, Allenatori, PresenzeAllenatori, Responsabili,
-Scelta). La duplicazione ha prodotto il bug del 07/12: la modale Teleportata di
-TorneoInternoModal non riceveva il CSS di Registro e si apriva invisibile.
+**FATTO (07/12/2026, fase A).** Misura che ha ridimensionato il punto: le regole `.modal`,
+`.modal-header`, `.modal-footer` nei vari file NON sono duplicati ma varianti vere (padding,
+raggi, animazioni diverse, persino una modale scura in SchedaAllenamento). Globalizzarle
+avrebbe richiesto classi-variante ovunque: rischio alto, beneficio basso. Quindi:
 
-- Azione: definire una volta in `global.css` le regole base; nei file si tengono SOLO le
-  varianti proprie (`.modal-edit { max-width: 520px }` ecc.). Si toglie il duplicato da un file
-  per volta, quando si interviene su quel file, con verifica visiva (screenshot) della modale.
-- Beneficio: il bug di oggi diventa strutturalmente impossibile; ~600–800 righe di CSS in meno;
-  i file scendono tutti insieme.
-- Rischio: medio (la cascade cambia: scoped → globale). Mitigato dal taglio uno-per-uno.
-- Costo per step: basso.
+- Fase A (fatta): in `global.css` la base `.modal-overlay` con l'invariante comune a tutti i
+  17 file che la definiscono (position:fixed, inset:0, centratura flex, z-index:1000) — niente
+  `animation`, che alcuni file non vogliono. TorneoInternoModal ridotta alle sole varianti
+  (sfondo, blur, padding, fade) come prova del caso Teleportato. Verificato su DEV: stili
+  calcolati identici a prima (fixed, z 1000, bg 0.6, blur 8px, centro dx=0 dy=0), test UI 34/0.
+  Il bug di oggi e' ora strutturalmente impossibile: un componente senza proprio CSS apre
+  comunque una modale centrata e coprente.
+- Fase B (da fare dove passa la mano): negli altri 16 file togliere dall'overlay le proprietà
+  ora coperte dalla base, tenendo solo le varianti. Zero fretta: la duplicazione residua e'
+  innocua (scoped vince sulla globale per specificita'), il guadagno e' solo di righe.
 
 ## 2. Spogliatoi.vue (4287) — logica pura + 2 modali
 

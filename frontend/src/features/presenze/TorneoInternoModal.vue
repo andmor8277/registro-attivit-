@@ -402,19 +402,14 @@ async function crea() {
 </script>
 
 <style scoped>
-/* L'overlay e il box: DEVONO stare qui e non in Registro.vue, perche' la modale e' Teleportata
-   fuori dall'albero del registro e gli stili scoped di Registro non la raggiungono (l'elemento
-   teleported porta il data-v di QUESTO componente). Senza queste regole la modale si rende come
-   blocco in fondo al body, sotto tutta la pagina: il click "non fa niente" anche se nel DOM c'e'.
-   E' lo stesso pattern di SchedaAllenamento.vue e Allenatori.vue, che definiscono entrambe qui. */
+/* Le VARIANTI dell'overlay: la base (position:fixed, inset, centratura, z-index) viene da
+   global.css, che raggiunge gli elementi Teleportati dove gli stili scoped di un altro file
+   non arrivano mai (l'elemento porta il data-v di QUESTO componente -- e' il bug del 07/12,
+   la modale si apriva invisibile contando sul CSS scoped di Registro.vue). Qui restano solo
+   le proprietà che differiscono dalla base. Il box (.modal) resta qui perche' e' una variante
+   vera: ogni modale dell'app ha il suo. */
 .modal-overlay {
-  position: fixed;
-  inset: 0;
   background: rgba(0, 0, 0, 0.6);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
   padding: 1rem;
   animation: ti-fadeIn 0.2s ease-out;
   backdrop-filter: blur(8px);

@@ -170,6 +170,23 @@ select option {
   to { opacity: 1; }
 }
 
+/* Base delle modali, qui e non nei singoli componenti: le modali sono <Teleport to="body">,
+   fuori dall'albero del componente che le rende, e gli stili scoped di un ALTRO file non le
+   raggiungono mai (l'elemento porta il data-v di chi lo rende). E' successo sul serio: la modale
+   del torneo interno si apriva invisibile in fondo alla pagina perche' contava sul CSS scoped
+   di Registro.vue. Qui sta solo l'invariante comune a tutti i 17 file che definiscono
+   .modal-overlay; le varianti (sfondo, blur, padding, z-index particolari) restano scoped nei
+   componenti, che vincono sulla base per specificita'. Un componente che dimentica il proprio
+   CSS ora apre comunque una modale centrata e coprente, non un blocco invisibile. */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
 @keyframes slideUp {
   from {
     opacity: 0;
