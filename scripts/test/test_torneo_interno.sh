@@ -1,0 +1,265 @@
+#!/bin/bash
+# POST /tornei/interno: il torneo interno generato dalle presenze del giorno.
+#
+# Copre cio' che senza test resterebbero intenzioni:
+#  1. la creazione e' UNA transazione: torneo + iscrizione categoria + foglio giocatori + squadre
+#     con i loro giocatori + calendario andata. Se un pezzo fallisce, niente deve restare mezzo;
+#  2. il calendario e' una REGOLA del gioco, non un'opinione dell'interfaccia: N squadre ->
+#     N*(N-1)/2 gare, ogni coppia UNA volta, numeri progressivi, orari scaglionati dalla prima
+#     (e l'attraversamento della mezzanotte riparte da 00:00 invece di esplodere);
+#  3. il gate e' lo stesso delle gare di torneo: admin, o il mister che segue la categoria. La
+#     segreteria resta fuori (e' un gate di scrittura), e il mister di un'altra categoria pure;
+#  4. le validazioni che il PDF consegnato renderebbero imbarazzanti: giocatore di un'altra
+#     categoria, stessa persona in due squadre, squadre omonime, ora malformata.
+#
+# Crea solo oggetti marcati __test_ti__ / testti_ e li rimuove alla fine. I conteggi prima/dopo
+# dimostrano che il resto di DEV non viene toccato.
+D=http://192.168.178.133:3000/api
+SSH="ssh -i $HOME/.ssh/id_ed25519_dev -o ConnectTimeout=15 root@192.168.178.133"
+BE="registro_presenze-backend-1"
+q() { $SSH "docker exec -i \$(docker ps -qf name=db) psql -U registro_user -d registro -tA -f -" <<< "$1" | tr -d '\r'; }
+
+pass=0; fail=0
+ck() { if [ -z "$2" ] && [ -z "$3" ]; then fail=$((fail+1)); echo "  FAIL $1 -> entrambi vuoti: il test non ha misurato nulla"; return; fi
+       if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "  ok   $1"; else fail=$((fail+1)); echo "  FAIL $1 -> '$2' (atteso '$3')"; fi; }
+
+tok() {
+  local out code i
+  for i in 1 2 3 4 5; do
+    out=$(curl -s -w '\n%{http_code}' --max-time 25 -X POST "$D/auth/token" \
+             --data-urlencode "username=$1" --data-urlencode "password=$2")
+    code="${out##*$'\n'}"
+    if [ "$code" = "429" ]; then sleep 8; continue; fi
+    printf '%s' "${out%$'\n'*}" | python3 -c "import sys,json;print(json.load(sys.stdin).get('access_token',''))" 2>/dev/null
+    return 0
+  done
+  echo ""
+}
+cod() { curl -s -o /dev/null -w '%{http_code}' --max-time 25 "$@"; }
+# Il corpo di una POST JSON, con codice: serve per le 400 (il detail dice QUALI regola ha preso)
+post() { curl -s -w '\n%{http_code}' --max-time 25 -X POST "$1" -H "Authorization: Bearer $2" \
+              -H "Content-Type: application/json" -d "$3"; }
+jq1() { printf '%s' "$1" | python3 -c "import sys,json
+try: d=json.load(sys.stdin)
+except Exception: print(''); raise SystemExit
+d=d[0] if isinstance(d,list) and d else d
+v=d
+for k in '$2'.split('.'):
+    if isinstance(v,dict): v=v.get(k)
+    elif isinstance(v,list) and k.isdigit(): v=v[int(k)] if int(k)<len(v) else None
+    else: v=None
+print('' if v is None else v)" 2>/dev/null; }
+
+P=__test_ti__
+DATA_T=2027-03-01
+echo "--- preparazione (solo oggetti di prova) ---"
+PW=$(openssl rand -hex 12)
+HASH=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
+[ -z "$HASH" ] && { echo "  impossibile generare l'hash"; exit 1; }
+
+pulizia() {
+  q "DELETE FROM tornei_gare WHERE torneo_id IN (SELECT id FROM tornei WHERE nome LIKE '$P%');
+     DELETE FROM tornei_squadre_giocatori WHERE squadra_id IN (SELECT id FROM tornei_squadre WHERE torneo_id IN (SELECT id FROM tornei WHERE nome LIKE '$P%'));
+     DELETE FROM tornei_squadre WHERE torneo_id IN (SELECT id FROM tornei WHERE nome LIKE '$P%');
+     DELETE FROM liste_torneo_giocatori WHERE lista_id IN (SELECT id FROM liste_torneo WHERE nome LIKE '$P%');
+     DELETE FROM liste_torneo WHERE nome LIKE '$P%';
+     DELETE FROM tornei WHERE nome LIKE '$P%';
+     DELETE FROM persone WHERE upper(cognome)='TESTTI';
+     DELETE FROM gruppi WHERE nome LIKE '$P%';
+     DELETE FROM utente_categorie WHERE categoria_id IN (SELECT id FROM categorie WHERE nome LIKE '$P%');
+     DELETE FROM categorie WHERE nome LIKE '$P%';
+     DELETE FROM utenti WHERE username LIKE 'testti_%';" >/dev/null
+}
+pulizia
+
+BASE_TORNEI=$(q "SELECT count(*) FROM tornei")
+BASE_GARE=$(q "SELECT count(*) FROM tornei_gare")
+BASE_SQUADRE=$(q "SELECT count(*) FROM tornei_squadre")
+BASE_SQGIOC=$(q "SELECT count(*) FROM tornei_squadre_giocatori")
+BASE_LISTE=$(q "SELECT count(*) FROM liste_torneo")
+BASE_PERSONE=$(q "SELECT count(*) FROM persone")
+echo "  baseline: tornei=$BASE_TORNEI gare=$BASE_GARE squadre=$BASE_SQUADRE sq_giocatori=$BASE_SQGIOC liste=$BASE_LISTE persone=$BASE_PERSONE"
+
+q "INSERT INTO categorie (societa_id,nome,anno,is_archiviata) VALUES (1,'$P-cat',2027,0);
+   INSERT INTO categorie (societa_id,nome,anno,is_archiviata) VALUES (1,'$P-altro',2027,0);" >/dev/null
+CAT=$(q "SELECT id FROM categorie WHERE nome='$P-cat'")
+CALT=$(q "SELECT id FROM categorie WHERE nome='$P-altro'")
+
+# Otto persone nella categoria di prova (per squadre da 3+3+2) e una in un'altra categoria,
+# che NON deve poter entrare nel torneo
+q "INSERT INTO persone (nome,cognome,societa_id,categoria_id) VALUES
+     ('Uno','TESTTI',1,$CAT),('Due','TESTTI',1,$CAT),('Tre','TESTTI',1,$CAT),
+     ('Quattro','TESTTI',1,$CAT),('Cinque','TESTTI',1,$CAT),('Sei','TESTTI',1,$CAT),
+     ('Sette','TESTTI',1,$CAT),('Otto','TESTTI',1,$CAT),
+     ('Altro','TESTTI',1,$CALT);" >/dev/null
+P1=$(q "SELECT min(id) FROM persone WHERE upper(cognome)='TESTTI'")
+P2=$(q "SELECT min(id)+1 FROM persone WHERE upper(cognome)='TESTTI'")
+P3=$(q "SELECT min(id)+2 FROM persone WHERE upper(cognome)='TESTTI'")
+P4=$(q "SELECT min(id)+3 FROM persone WHERE upper(cognome)='TESTTI'")
+P5=$(q "SELECT min(id)+4 FROM persone WHERE upper(cognome)='TESTTI'")
+P6=$(q "SELECT min(id)+5 FROM persone WHERE upper(cognome)='TESTTI'")
+P7=$(q "SELECT min(id)+6 FROM persone WHERE upper(cognome)='TESTTI'")
+P8=$(q "SELECT min(id)+7 FROM persone WHERE upper(cognome)='TESTTI'")
+PALT=$(q "SELECT id FROM persone WHERE upper(cognome)='TESTTI' AND categoria_id=$CALT")
+
+q "INSERT INTO utenti (username,password_hash,societa_id,is_admin,is_super_admin,ruolo)
+   VALUES ('testti_admin','$HASH',1,1,0,NULL),
+          ('testti_mister','$HASH',1,0,0,'mister'),
+          ('testti_mister_altro','$HASH',1,0,0,'mister'),
+          ('testti_dir','$HASH',1,0,0,'dirigente'),
+          ('testti_soc2','$HASH',2,1,0,NULL);" >/dev/null
+# Il mister di prova segue la categoria del torneo; l'altro mister segue solo l'altra categoria
+q "INSERT INTO utente_categorie (utente_id,categoria_id)
+   SELECT id, $CAT FROM utenti WHERE username='testti_mister';
+   INSERT INTO utente_categorie (utente_id,categoria_id)
+   SELECT id, $CALT FROM utenti WHERE username='testti_mister_altro';" >/dev/null
+
+TOK_ADMIN=$(tok testti_admin "$PW")
+TOK_MISTER=$(tok testti_mister "$PW")
+TOK_MISTER_ALTRO=$(tok testti_mister_altro "$PW")
+TOK_DIR=$(tok testti_dir "$PW")
+TOK_SOC2=$(tok testti_soc2 "$PW")
+[ -z "$TOK_ADMIN" ] && { echo "  FAIL login admin di prova"; exit 1; }
+
+# ---------------------------------------------------------------- 1. creazione felice
+echo
+echo "--- creazione: 3 squadre, calendario andata ---"
+BODY="{
+  \"nome\": \"$P-torneo\", \"categoria_id\": $CAT, \"data\": \"$DATA_T\",
+  \"ora_inizio\": \"15:00\", \"scaglione_minuti\": 40, \"campo\": \"Campo 1\",
+  \"descrizione\": \"torneo di prova\",
+  \"squadre\": [
+    {\"nome\": \"Squadra A\", \"giocatori\": [{\"persona_id\": $P1}, {\"persona_id\": $P2}, {\"persona_id\": $P3}]},
+    {\"nome\": \"Squadra B\", \"giocatori\": [{\"persona_id\": $P4}, {\"persona_id\": $P5}, {\"persona_id\": $P6}]},
+    {\"nome\": \"Squadra C\", \"giocatori\": [{\"persona_id\": $P7}, {\"persona_id\": $P8, \"riserva\": true}]}
+  ]
+}"
+OUT=$(post "$D/tornei/interno" "$TOK_ADMIN" "$BODY")
+CODE=$(printf '%s' "$OUT" | tail -1)
+CORPO=$(printf '%s' "$OUT" | sed '$d')
+ck "la creazione risponde 200" "$CODE" "200"
+TID=$(jq1 "$CORPO" "id")
+[ -n "$TID" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "  FAIL nessun id di torneo nella risposta"; }
+echo "  torneo id=$TID"
+
+ck "il torneo e' nel DB con la categoria giusta" "$(q "SELECT categoria_id FROM tornei WHERE id=$TID")" "$CAT"
+ck "data_inizio = data_fine = il giorno del torneo" \
+   "$(q "SELECT data_inizio::text||' '||data_fine::text FROM tornei WHERE id=$TID")" "$DATA_T $DATA_T"
+ck "l'iscrizione alla categoria c'e' (tornei_categorie)" \
+   "$(q "SELECT count(*) FROM tornei_categorie WHERE torneo_id=$TID AND categoria_id=$CAT")" "1"
+ck "il foglio giocatori nasce col torneo (come per gli altri tornei)" \
+   "$(q "SELECT count(*) FROM liste_torneo WHERE torneo_id=$TID")" "1"
+ck "tre squadre con ordine 0,1,2" \
+   "$(q "SELECT string_agg(ordine::text, ',' ORDER BY ordine) FROM tornei_squadre WHERE torneo_id=$TID")" "0,1,2"
+ck "otto righe in tornei_squadre_giocatori" \
+   "$(q "SELECT count(*) FROM tornei_squadre_giocatori g JOIN tornei_squadre s ON s.id=g.squadra_id WHERE s.torneo_id=$TID")" "8"
+ck "l'ultima persona e' riserva" \
+   "$(q "SELECT g.riserva FROM tornei_squadre_giocatori g JOIN tornei_squadre s ON s.id=g.squadra_id WHERE s.torneo_id=$TID AND g.persona_id=$P8")" "1"
+ck "le altre sono titolari" \
+   "$(q "SELECT count(*) FROM tornei_squadre_giocatori g JOIN tornei_squadre s ON s.id=g.squadra_id WHERE s.torneo_id=$TID AND g.riserva=0")" "7"
+
+# Il calendario: 3 squadre -> 3 gare, ogni coppia una volta, orari scaglionati
+ck "3 squadre -> 3 gare (N*(N-1)/2)" "$(q "SELECT count(*) FROM tornei_gare WHERE torneo_id=$TID")" "3"
+ck "ogni coppia UNA volta (coppie distinte = gare)" \
+   "$(q "SELECT count(DISTINCT avversario) FROM tornei_gare WHERE torneo_id=$TID")" "3"
+ck "i numeri sono progressivi da 1" \
+   "$(q "SELECT string_agg(numero::text, ',' ORDER BY numero) FROM tornei_gare WHERE torneo_id=$TID")" "1,2,3"
+ck "gli orari si scaglionano di 40 minuti" \
+   "$(q "SELECT string_agg(ora, ',' ORDER BY numero) FROM tornei_gare WHERE torneo_id=$TID")" "15:00,15:40,16:20"
+ck "la data delle gare e' il giorno del torneo" \
+   "$(q "SELECT count(*) FROM tornei_gare WHERE torneo_id=$TID AND data='$DATA_T'")" "3"
+ck "il campo arriva sulle gare" \
+   "$(q "SELECT count(*) FROM tornei_gare WHERE torneo_id=$TID AND campo='Campo 1'")" "3"
+ck "l'avversario nomina le due squadre" \
+   "$(q "SELECT count(*) FROM tornei_gare WHERE torneo_id=$TID AND avversario LIKE 'Squadra % vs Squadra %'")" "3"
+ck "la categoria sta sulla gara (il calendario e' suddiviso per categorie)" \
+   "$(q "SELECT count(*) FROM tornei_gare WHERE torneo_id=$TID AND categoria_id=$CAT")" "3"
+
+# ---------------------------------------------------------------- 2. quattro squadre: 6 gare
+echo
+echo "--- quattro squadre: 6 gare, ogni coppia una volta ---"
+BODY4="{
+  \"nome\": \"$P-4squadre\", \"categoria_id\": $CAT, \"data\": \"$DATA_T\",
+  \"squadre\": [
+    {\"nome\": \"A4\", \"giocatori\": [{\"persona_id\": $P1}]},
+    {\"nome\": \"B4\", \"giocatori\": [{\"persona_id\": $P2}]},
+    {\"nome\": \"C4\", \"giocatori\": [{\"persona_id\": $P3}]},
+    {\"nome\": \"D4\", \"giocatori\": [{\"persona_id\": $P4}]}
+  ]
+}"
+OUT4=$(post "$D/tornei/interno" "$TOK_ADMIN" "$BODY4")
+CODE4=$(printf '%s' "$OUT4" | tail -1)
+ck "la creazione a 4 squadre risponde 200" "$CODE4" "200"
+TID4=$(jq1 "$(printf '%s' "$OUT4" | sed '$d')" "id")
+ck "4 squadre -> 6 gare" "$(q "SELECT count(*) FROM tornei_gare WHERE torneo_id=$TID4")" "6"
+# Ogni coppia una volta: le coppie non ordinate sono 6, e nessuna ripetuta
+DOPPIE=$(q "SELECT count(*) FROM (SELECT avversario, count(*) c FROM tornei_gare WHERE torneo_id=$TID4 GROUP BY avversario HAVING count(*)>1)")
+ck "nessun avversario ripetuto" "$DOPPIE" "0"
+# Ogni squadra gioca 3 volte (girone all'italiana andata)
+PER_SQUADRA=$(q "SELECT min(c) FROM (
+  SELECT sum(CASE WHEN avversario LIKE 'A4 vs %' THEN 1 ELSE 0 END
+             + CASE WHEN avversario LIKE '% vs A4' THEN 1 ELSE 0 END) c
+  FROM tornei_gare WHERE torneo_id=$TID4)")
+ck "la squadra A4 gioca 3 volte" "$PER_SQUADRA" "3"
+
+# ---------------------------------------------------------------- 3. mezzanotte
+echo
+echo "--- l'orario che attraversa la mezzanotte riparte da 00:00 ---"
+BODYN="{
+  \"nome\": \"$P-notturno\", \"categoria_id\": $CAT, \"data\": \"$DATA_T\",
+  \"ora_inizio\": \"23:50\", \"scaglione_minuti\": 20,
+  \"squadre\": [
+    {\"nome\": \"N1\", \"giocatori\": [{\"persona_id\": $P1}]},
+    {\"nome\": \"N2\", \"giocatori\": [{\"persona_id\": $P2}]},
+    {\"nome\": \"N3\", \"giocatori\": [{\"persona_id\": $P3}]}
+  ]
+}"
+OUTN=$(post "$D/tornei/interno" "$TOK_ADMIN" "$BODYN")
+CODE_N=$(printf '%s' "$OUTN" | tail -1)
+ck "la creazione notturna risponde 200 (non esplode sull'orario)" "$CODE_N" "200"
+TIDN=$(jq1 "$(printf '%s' "$OUTN" | sed '$d')" "id")
+ck "23:50 + 20 -> 00:10 (non 24:10, non errore)" \
+   "$(q "SELECT string_agg(ora, ',' ORDER BY numero) FROM tornei_gare WHERE torneo_id=$TIDN")" "23:50,00:10,00:30"
+
+# ---------------------------------------------------------------- 4. validazioni
+echo
+echo "--- le validazioni ---"
+ck "nome vuoto -> 400" "$(cod -X POST "$D/tornei/interno" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d "{\"nome\":\" \",\"categoria_id\":$CAT,\"squadre\":[{\"nome\":\"A\",\"giocatori\":[]},{\"nome\":\"B\",\"giocatori\":[]}]}")" "400"
+ck "una squadra sola -> 400" "$(cod -X POST "$D/tornei/interno" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d "{\"nome\":\"$P-x\",\"categoria_id\":$CAT,\"squadre\":[{\"nome\":\"A\",\"giocatori\":[]}]}")" "400"
+ck "due squadre omonime -> 400" "$(cod -X POST "$D/tornei/interno" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d "{\"nome\":\"$P-x\",\"categoria_id\":$CAT,\"squadre\":[{\"nome\":\"A\",\"giocatori\":[]},{\"nome\":\"a\",\"giocatori\":[]}]}")" "400"
+ck "giocatore di un'altra categoria -> 400" "$(cod -X POST "$D/tornei/interno" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d "{\"nome\":\"$P-x\",\"categoria_id\":$CAT,\"squadre\":[{\"nome\":\"A\",\"giocatori\":[{\"persona_id\":$PALT}]},{\"nome\":\"B\",\"giocatori\":[]}]}")" "400"
+ck "persona inesistente -> 400" "$(cod -X POST "$D/tornei/interno" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d "{\"nome\":\"$P-x\",\"categoria_id\":$CAT,\"squadre\":[{\"nome\":\"A\",\"giocatori\":[{\"persona_id\":99999999}]},{\"nome\":\"B\",\"giocatori\":[]}]}")" "400"
+ck "stessa persona in due squadre -> 400" "$(cod -X POST "$D/tornei/interno" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d "{\"nome\":\"$P-x\",\"categoria_id\":$CAT,\"squadre\":[{\"nome\":\"A\",\"giocatori\":[{\"persona_id\":$P1}]},{\"nome\":\"B\",\"giocatori\":[{\"persona_id\":$P1}]}]}")" "400"
+ck "ora malformata -> 400" "$(cod -X POST "$D/tornei/interno" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d "{\"nome\":\"$P-x\",\"categoria_id\":$CAT,\"ora_inizio\":\"25:99\",\"squadre\":[{\"nome\":\"A\",\"giocatori\":[]},{\"nome\":\"B\",\"giocatori\":[]}]}")" "400"
+ck "scaglione fuori range -> 400" "$(cod -X POST "$D/tornei/interno" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d "{\"nome\":\"$P-x\",\"categoria_id\":$CAT,\"scaglione_minuti\":1,\"squadre\":[{\"nome\":\"A\",\"giocatori\":[]},{\"nome\":\"B\",\"giocatori\":[]}]}")" "400"
+ck "categoria inesistente -> 404" "$(cod -X POST "$D/tornei/interno" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d "{\"nome\":\"$P-x\",\"categoria_id\":99999999,\"squadre\":[{\"nome\":\"A\",\"giocatori\":[]},{\"nome\":\"B\",\"giocatori\":[]}]}")" "404"
+# Una 400 non deve lasciare mezzo torneo dietro: il rollback e' parte della promessa
+MEZZI=$(q "SELECT count(*) FROM tornei WHERE nome LIKE '$P-x%'")
+ck "le creazioni rifiutate non lasciano tornei a meta'" "$MEZZI" "0"
+
+# ---------------------------------------------------------------- 5. il gate
+echo
+echo "--- chi puo' creare il torneo interno ---"
+BODY2="{\"nome\":\"$P-gate\",\"categoria_id\":$CAT,\"squadre\":[{\"nome\":\"A\",\"giocatori\":[]},{\"nome\":\"B\",\"giocatori\":[]}]}"
+ck "senza token -> 401" "$(cod -X POST "$D/tornei/interno" -H "Content-Type: application/json" -d "$BODY2")" "401"
+ck "dirigente (ne' admin ne' mister) -> 403" "$(cod -X POST "$D/tornei/interno" -H "Authorization: Bearer $TOK_DIR" -H "Content-Type: application/json" -d "$BODY2")" "403"
+ck "mister di un'altra categoria -> 403" "$(cod -X POST "$D/tornei/interno" -H "Authorization: Bearer $TOK_MISTER_ALTRO" -H "Content-Type: application/json" -d "$BODY2")" "403"
+ck "admin di un'altra societa' -> 403 (tenant)" "$(cod -X POST "$D/tornei/interno" -H "Authorization: Bearer $TOK_SOC2" -H "Content-Type: application/json" -d "$BODY2")" "403"
+CODE_M=$(post "$D/tornei/interno" "$TOK_MISTER" "$BODY2" | tail -1)
+ck "il mister che segue la categoria PUO' crearlo (come le gare di torneo)" "$CODE_M" "200"
+
+# ---------------------------------------------------------------- pulizia e baseline
+echo
+echo "--- ripulisco e verifico che il resto di DEV non sia stato toccato ---"
+pulizia
+ck "tornei tornati alla baseline" "$(q "SELECT count(*) FROM tornei")" "$BASE_TORNEI"
+ck "gare tornate alla baseline" "$(q "SELECT count(*) FROM tornei_gare")" "$BASE_GARE"
+ck "squadre interne sparite" "$(q "SELECT count(*) FROM tornei_squadre")" "$BASE_SQUADRE"
+ck "giocatori di squadra spariti" "$(q "SELECT count(*) FROM tornei_squadre_giocatori")" "$BASE_SQGIOC"
+ck "liste tornate alla baseline" "$(q "SELECT count(*) FROM liste_torneo")" "$BASE_LISTE"
+ck "persone tornate alla baseline" "$(q "SELECT count(*) FROM persone")" "$BASE_PERSONE"
+
+echo
+echo "  ------------------------------------------------------------------"
+echo "  $pass passati, $fail falliti"
+[ "$fail" -eq 0 ] || exit 1

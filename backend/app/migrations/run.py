@@ -1765,6 +1765,49 @@ def run_migrations():
                 print(f"Migration warning (tornei mister): {e}")
                 conn.rollback()
 
+            # ---- le squadre INTERNE di un torneo ----
+            # Il torneo interno del giorno (generato dalle presenze in Registro) schiera piu' squadre
+            # della societa' che si sfidano fra loro: le "squadre" dei tornei esterni sono le
+            # categorie iscritte (tornei_categorie) e non bastano piu'. Le gare restano in
+            # tornei_gare con avversario = "Squadra A vs Squadra B": per convocazioni, PDF e
+            # ProgrammazionePartite una gara interna e' una gara come le altre, e duplicare il
+            # calendario vorrebbe dire due motori che il giorno dopo non si assomigliano piu'.
+            try:
+                conn.execute(text("""
+                    CREATE TABLE IF NOT EXISTS tornei_squadre (
+                        id SERIAL PRIMARY KEY,
+                        torneo_id INTEGER NOT NULL REFERENCES tornei(id) ON DELETE CASCADE,
+                        nome VARCHAR(120) NOT NULL,
+                        ordine INTEGER DEFAULT 0,
+                        CONSTRAINT uq_tornei_squadre_nome UNIQUE (torneo_id, nome)
+                    )
+                """))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_tornei_squadre_torneo ON tornei_squadre(torneo_id)"))
+                conn.commit()
+                print("Migration: Created tornei_squadre")
+            except Exception as e:
+                print(f"Migration warning (tornei_squadre): {e}")
+                conn.rollback()
+
+            try:
+                conn.execute(text("""
+                    CREATE TABLE IF NOT EXISTS tornei_squadre_giocatori (
+                        id SERIAL PRIMARY KEY,
+                        squadra_id INTEGER NOT NULL REFERENCES tornei_squadre(id) ON DELETE CASCADE,
+                        persona_id INTEGER NOT NULL REFERENCES persone(id),
+                        riserva INTEGER NOT NULL DEFAULT 0,
+                        CONSTRAINT uq_tornei_squadre_giocatori UNIQUE (squadra_id, persona_id)
+                    )
+                """))
+                conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS ix_tornei_squadre_giocatori_squadra "
+                    "ON tornei_squadre_giocatori(squadra_id)"))
+                conn.commit()
+                print("Migration: Created tornei_squadre_giocatori")
+            except Exception as e:
+                print(f"Migration warning (tornei_squadre_giocatori): {e}")
+                conn.rollback()
+
             # ---- la convocazione di una gara di TORNEO ----
             # "Convocazioni Tornei" deve permettere la convocazione stile Convocazioni per ogni gara
             # del calendario. Non nasce una tabella nuova: il meccanismo dei convocati (la griglia a

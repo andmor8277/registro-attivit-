@@ -5,7 +5,8 @@ from pydantic import BaseModel
 from typing import Optional, List
 from datetime import date
 
-from app.models import Utente, Torneo, TorneoCategoria, TorneoGara, ListaTorneo, Categoria
+from app.models import Utente, Torneo, TorneoCategoria, TorneoGara, ListaTorneo, Categoria, \
+    TorneoSquadra, TorneoSquadraGiocatore, Persona
 from app.database import get_db
 from app.routers.auth import get_current_user
 # Importato e non riscritto: e' l'elenco che GET /categorie/{id}/responsabili usa per costruire il
@@ -49,6 +50,36 @@ class GaraIn(BaseModel):
     campo: Optional[str] = None
     indirizzo: Optional[str] = None
     note: Optional[str] = None
+
+
+class GiocatoreSquadraIn(BaseModel):
+    persona_id: int
+    # Il presente che non entra in una squadra completa (es. 20 presenti, 2 squadre da 7):
+    # resta assegnato a una squadra perche' il mister sappia chi ha a disposizione
+    riserva: bool = False
+
+
+class SquadraInternoIn(BaseModel):
+    nome: str
+    giocatori: List[GiocatoreSquadraIn] = []
+
+
+class TorneoInternoIn(BaseModel):
+    """Il torneo interno generato dalle presenze del giorno: squadre gia' composte (il bilanciamento
+    con le valutazioni e' roba del frontend, che ha gia' persone e schede a schermo) e il calendario
+    che lo genera il backend, perche' il round-robin e' una regola del gioco e non un'opinione
+    dell'interfaccia: un solo punto di verita', testato con le API.
+    """
+    nome: str
+    categoria_id: int
+    societa_id: Optional[int] = None
+    data: Optional[date] = None
+    # "HH:MM" della prima gara; le seguenti si scaglionano di scaglione_minuti
+    ora_inizio: Optional[str] = None
+    scaglione_minuti: int = 40
+    campo: Optional[str] = None
+    descrizione: Optional[str] = None
+    squadre: List[SquadraInternoIn]
 
 
 def get_responsabile_tornei(current_user: Utente = Depends(get_current_user)):
@@ -559,6 +590,137 @@ def lista_tornei(
     return risultati
 
 
+@router.post("/interno")
+def crea_torneo_interno(data: TorneoInternoIn, request: Request = None,
+                        db: Session = Depends(get_db),
+                        current_user: Utente = Depends(get_current_user)):
+    """Crea in UNA transazione il torneo interno: torneo + iscrizione categoria + foglio giocatori
+    + squadre con i loro giocatori + calendario andata.
+
+    Le squadre arrivano gia' composte dal frontend (il bilanciamento con le valutazioni lo fa chi
+    ha le schede a schermo, e l'anteprima che il mister vede DEVE essere quello che si salva); il
+    backend valida la composizione e genera le gare, perche' il girone all'italiana e' una regola
+    del gioco: N*(N-1)/2 gare, ogni coppia una volta, orari scaglionati dalla prima.
+    """
+    nome = (data.nome or "").strip()
+    if not nome:
+        raise HTTPException(status_code=400, detail="Il nome del torneo e' obbligatorio")
+    if len(data.squadre) < 2:
+        raise HTTPException(status_code=400, detail="Servono almeno due squadre per un torneo")
+
+    nomi_squadre = []
+    for s in data.squadre:
+        n = (s.nome or "").strip()
+        if not n:
+            raise HTTPException(status_code=400, detail="Ogni squadra ha bisogno di un nome")
+        if any(n.lower() == g.lower() for g in nomi_squadre):
+            raise HTTPException(status_code=400, detail=f"Due squadre si chiamano uguali: \"{n}\"")
+        nomi_squadre.append(n)
+
+    if data.ora_inizio is not None:
+        partes = data.ora_inizio.split(":")
+        if (len(partes) != 2 or not partes[0].isdigit() or not partes[1].isdigit()
+                or not (0 <= int(partes[0]) < 24) or not (0 <= int(partes[1]) < 60)):
+            raise HTTPException(status_code=400, detail=f"Ora non valida: \"{data.ora_inizio}\" (attesa HH:MM)")
+    if not (5 <= data.scaglione_minuti <= 240):
+        raise HTTPException(status_code=400, detail="Lo scaglione fra le gare va da 5 a 240 minuti")
+
+    cat = db.query(Categoria).filter(Categoria.id == data.categoria_id).first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Categoria non trovata")
+    societa_id = resolve_tenant_societa_id(current_user, data.societa_id, request,
+                                           categoria_id=data.categoria_id, db=db)
+    if societa_id and cat.societa_id and cat.societa_id != societa_id:
+        raise HTTPException(status_code=403, detail="La categoria non e' della tua societa'")
+    _gate_torneo_interno(data.categoria_id, current_user, db)
+
+    # I giocatori: della categoria, e una volta sola. La persona di un'altra categoria (o di
+    # un'altra societa') nel torneo e' l'errore che il PDF consegnato renderebbe imbarazzante
+    visti = {}
+    for s in data.squadre:
+        for g in s.giocatori:
+            if g.persona_id in visti:
+                raise HTTPException(status_code=400, detail=(
+                    f"La persona {g.persona_id} e' in due squadre (\"{visti[g.persona_id]}\" e "
+                    f"\"{s.nome}\"): un giocatore gioca per una squadra sola"))
+            visti[g.persona_id] = s.nome
+    if visti:
+        presenti = {p.id: p for p in db.query(Persona).filter(Persona.id.in_(list(visti))).all()}
+        for pid, nome_squadra in visti.items():
+            p = presenti.get(pid)
+            if not p:
+                raise HTTPException(status_code=400, detail=f"Persona {pid} non trovata")
+            if p.categoria_id != data.categoria_id:
+                raise HTTPException(status_code=400, detail=(
+                    f"{p.cognome} {p.nome} non e' della categoria del torneo"))
+
+    try:
+        torneo = Torneo(
+            societa_id=societa_id or cat.societa_id,
+            categoria_id=data.categoria_id,
+            nome=nome,
+            data_inizio=data.data,
+            data_fine=data.data,
+            luogo=data.campo,
+            descrizione=data.descrizione,
+            creato_da=current_user.id,
+            creato_il=text("NOW()"),
+        )
+        db.add(torneo)
+        db.flush()
+
+        db.add(TorneoCategoria(torneo_id=torneo.id, categoria_id=data.categoria_id))
+        db.flush()
+        lista_id = _crea_lista_del_torneo(torneo, _dati_categoria(cat), db)
+
+        squadre_salvate = []
+        for ordine, s in enumerate(data.squadre):
+            sq = TorneoSquadra(torneo_id=torneo.id, nome=(s.nome or "").strip(), ordine=ordine)
+            db.add(sq)
+            db.flush()
+            for g in s.giocatori:
+                db.add(TorneoSquadraGiocatore(squadra_id=sq.id, persona_id=g.persona_id,
+                                              riserva=1 if g.riserva else 0))
+            squadre_salvate.append({"id": sq.id, "nome": sq.nome,
+                                    "giocatori": [{"persona_id": g.persona_id, "riserva": g.riserva}
+                                                  for g in s.giocatori]})
+
+        # Il calendario: andata, ogni coppia una volta, orari scaglionati dalla prima gara
+        gare_salvate = []
+        numero = 0
+        ora = data.ora_inizio
+        for giornata in _gare_round_robin(nomi_squadre):
+            for casa, ospite in giornata:
+                numero += 1
+                gara = TorneoGara(
+                    torneo_id=torneo.id,
+                    categoria_id=data.categoria_id,
+                    numero=numero,
+                    avversario=f"{casa} vs {ospite}",
+                    data=data.data,
+                    ora=ora,
+                    campo=data.campo,
+                )
+                db.add(gara)
+                db.flush()
+                gare_salvate.append({"id": gara.id, "numero": gara.numero,
+                                     "avversario": gara.avversario, "data": str(gara.data or ""),
+                                     "ora": gara.ora})
+                if ora is not None:
+                    ora = _ora_sommata(ora, data.scaglione_minuti)
+
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=f"Creazione del torneo interno fallita: {e}")
+
+    return {"id": torneo.id, "nome": torneo.nome, "lista_id": lista_id,
+            "squadre": squadre_salvate, "gare": gare_salvate}
+
+
 @router.get("/{torneo_id}")
 def dettaglio_torneo(torneo_id: int, db: Session = Depends(get_db),
                      current_user: Utente = Depends(get_current_user)):
@@ -619,6 +781,68 @@ def crea_torneo(data: TorneoIn, request: Request = None, db: Session = Depends(g
     db.refresh(torneo)
     return {"id": torneo.id, "nome": torneo.nome, "categorie": categorie_ids, "liste": liste,
             "lista_id": liste[0]["id"] if liste else None}
+
+
+def _gate_torneo_interno(categoria_id: int, current_user: Utente, db: Session) -> None:
+    """Chi crea un torneo interno della categoria: gli admin, e il mister che la segue.
+
+    Stesso criterio di `get_gestore_gare_torneo` (admin + mister delle categorie iscritte), qui
+    applicato alla categoria del body: il torneo interno nasce dalle presenze che segna il mister,
+    e costringerlo a passare da un admin significherebbe che il torneo del sabato non nasce. La
+    segreteria resta fuori, come per le gare: e' un gate di scrittura, e `RUOLI_VEDONO_TUTTI_I_TORNEI`
+    e' un elenco di lettura.
+    """
+    if _e_responsabile(current_user):
+        return
+    if current_user.ruolo == "mister":
+        segue = db.execute(text(
+            "SELECT count(*) FROM utente_categorie WHERE categoria_id = :c AND utente_id = :u"
+        ), {"c": categoria_id, "u": current_user.id}).scalar() or 0
+        if segue:
+            return
+        raise HTTPException(status_code=403, detail=(
+            "Non segui questa categoria: il torneo interno lo crea il mister della categoria "
+            "(o un amministratore)."))
+    raise HTTPException(status_code=403, detail=(
+        "Solo il mister della categoria o un amministratore possono creare un torneo interno"))
+
+
+def _gare_round_robin(nomi: List[str]) -> List[List[tuple]]:
+    """Le accoppiate dell'andata: ogni squadra incontra ogni altra UNA volta (N squadre ->
+    N*(N-1)/2 gare). Metodo del cerchio: la prima resta ferma, le altre ruotano di un posto a
+    ogni giornata; con N dispari il posto libero e' il riposo e quel round produce una gara in meno.
+
+    Il campo si alterna a ogni giornata (chi era casa diventa ospite) per non regalare due gare
+    di fila sullo stesso campo alla stessa coppia.
+    """
+    squadre = list(nomi)
+    if len(squadre) % 2:
+        squadre.append(None)  # il riposo: la squadra che ci capita non gioca quella giornata
+    n = len(squadre)
+    giornate = []
+    for r in range(n - 1):
+        gare = []
+        for i in range(n // 2):
+            casa, ospite = squadre[i], squadre[n - 1 - i]
+            if casa is None or ospite is None:
+                continue
+            if r % 2:
+                casa, ospite = ospite, casa
+            gare.append((casa, ospite))
+        if gare:
+            giornate.append(gare)
+        squadre = [squadre[0]] + [squadre[-1]] + squadre[1:-1]
+    return giornate
+
+
+def _ora_sommata(ora: str, minuti: int) -> str:
+    """'15:00' + 40 -> '15:40'; attraversa la mezzanotte ripartendo da 00:00 (un torneo serale
+    che sfora e' piu' credibile di un ValueError)."""
+    h, m = ora.split(":")
+    tot = int(h) * 60 + int(m) + minuti
+    return f"{(tot // 60) % 24:02d}:{tot % 60:02d}"
+
+
 
 
 @router.put("/{torneo_id}")

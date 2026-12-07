@@ -173,3 +173,49 @@ class ListaTorneoGiocatore(Base):
     lista_id = Column(Integer, ForeignKey("liste_torneo.id"), nullable=False)
     persona_id = Column(Integer, ForeignKey("persone.id"), nullable=False)
     ordine = Column(Integer, default=0)
+
+
+class TorneoSquadra(Base):
+    """Una squadra INTERNA a un torneo: le squadre dei tornei esterni sono le categorie iscritte
+    (TorneoCategoria), qui invece la societa' schiera piu' proprie squadre che si sfidano fra loro
+    (il torneo interno del giorno, generato dalle presenze in Registro).
+
+    Il nome e' libero ("Squadra A", "Rossi XI"...) e finisce nelle gare del calendario come
+    "Squadra A vs Squadra B" nel campo avversario di TorneoGara: il modello delle gare non cambia,
+    perche' per il resto del sistema (convocazioni, PDF, ProgrammazionePartite) una gara interna e'
+    una gara come le altre.
+    """
+    __tablename__ = "tornei_squadre"
+    id = Column(Integer, primary_key=True)
+    torneo_id = Column(Integer, ForeignKey("tornei.id", ondelete="CASCADE"), nullable=False)
+    nome = Column(String(120), nullable=False)
+    # L'ordine con cui le squadre sono state create: e' l'ordine del sorteggio, e il calendario
+    # lo rispetta (prima accoppiata 1-2, poi 3-4...). Non il nome: "Squadra B" creato prima di
+    # "Squadra A" deve restare la prima accoppiata
+    ordine = Column(Integer, default=0)
+
+    __table_args__ = (
+        # Due squadre con lo stesso nome nello stesso torneo renderebbero il calendario
+        # ambiguo ("Squadra A vs Squadra A") e la composizione non saprebbe a chi dare il giocatore
+        UniqueConstraint("torneo_id", "nome", name="uq_tornei_squadre_nome"),
+    )
+
+
+class TorneoSquadraGiocatore(Base):
+    """Il giocatore di una squadra interna: titolare o riserva.
+
+    La riserva e' il presente che non entra in una squadra completa (es. 20 presenti, 2 squadre
+    da 7): resta assegnato a una squadra perche' il mister sa chi ha a disposizione, ma il
+    bilanciamento dei punteggi lo conta a parte.
+    """
+    __tablename__ = "tornei_squadre_giocatori"
+    id = Column(Integer, primary_key=True)
+    squadra_id = Column(Integer, ForeignKey("tornei_squadre.id", ondelete="CASCADE"), nullable=False)
+    persona_id = Column(Integer, ForeignKey("persone.id"), nullable=False)
+    riserva = Column(Integer, nullable=False, default=0)
+
+    __table_args__ = (
+        # Lo stesso giocatore in due squadre dello stesso torneo e' un doppio click o un cambio
+        # squadra non completato: il database lo impedisce, l'endpoint lo valida con un 400
+        UniqueConstraint("squadra_id", "persona_id", name="uq_tornei_squadre_giocatori"),
+    )

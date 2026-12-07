@@ -142,3 +142,6 @@ export const eliminaGaraTorneo = (id, garaId) => api.delete(`/tornei/${id}/gare/
 // nello stesso transaction, non va creato qui con creaListaTorneo.
 export const iscriviCategoriaTorneo = (id, categoriaId) => api.post(`/tornei/${id}/categorie`, { categoria_id: categoriaId })
 export const rimuoviCategoriaTorneo = (id, categoriaId) => api.delete(`/tornei/${id}/categorie/${categoriaId}`)
+// Il torneo interno generato dalle presenze del giorno: squadre gia' composte, il calendario
+// andata lo genera il backend (regola del gioco, non opinione dell'interfaccia)
+export const creaTorneoInterno = (data) => api.post('/tornei/interno', data)

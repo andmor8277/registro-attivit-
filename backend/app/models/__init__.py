@@ -22,6 +22,8 @@ from .partite import (
     Torneo,
     TorneoCategoria,
     TorneoGara,
+    TorneoSquadra,
+    TorneoSquadraGiocatore,
 )
 from .segreteria import Openday, Valutazione
 from .infermeria import Infortunio, PlanningEvento
@@ -56,6 +58,8 @@ __all__ = [
     "Torneo",
     "TorneoCategoria",
     "TorneoGara",
+    "TorneoSquadra",
+    "TorneoSquadraGiocatore",
     "Openday",
     "Valutazione",
     "Infortunio",

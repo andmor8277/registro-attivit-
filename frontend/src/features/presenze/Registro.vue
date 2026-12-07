@@ -29,6 +29,14 @@
             <span class="badge-dot"></span>
             {{ categoriaAttiva?.anno }}
           </div>
+          <button v-if="puoCreareTorneo" class="btn-print-pill btn-torneo-giorno" @click="torneoModal = true"
+                  title="Crea il torneo interno con i presenti di oggi: squadre bilanciate con le valutazioni">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+              <path d="M8 21h8M12 17v4M7 4h10v6a5 5 0 0 1-10 0V4z"/>
+              <path d="M7 6H4a2 2 0 0 0 2 5M17 6h3a2 2 0 0 1-2 5"/>
+            </svg>
+            Torneo del giorno
+          </button>
           <button class="btn-print-pill" @click="apriStampa" title="Stampa registro">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
               <polyline points="6 9 6 2 18 2 18 9"/>
@@ -46,6 +54,20 @@
         <p class="header-subtitle">Registro presenze</p>
       </div>
     </header>
+
+    <!-- La conferma del torneo creato: sta qui e non in un toast perche' il torneo e' un oggetto
+         che si va a vedere in un'altra pagina, e il link serve finche' non ci si e' arrivati -->
+    <div v-if="torneoCreatoInfo" class="banner-torneo-creato">
+      <span>
+        Torneo <strong>"{{ torneoCreatoInfo.nome }}"</strong> creato:
+        {{ (torneoCreatoInfo.squadre || []).length }} squadre,
+        {{ (torneoCreatoInfo.gare || []).length }} gare in calendario
+      </span>
+      <span class="banner-azioni">
+        <button class="btn-banner-apri" @click="router.push('/tornei/' + categoriaId)">Apri i tornei</button>
+        <button class="btn-banner-chiudi" @click="torneoCreatoInfo = null" title="Chiudi">✕</button>
+      </span>
+    </div>
 
     <div class="mese-selector-pill">
       <div class="vista-toggle" role="group" aria-label="Vista del registro">
@@ -402,6 +424,9 @@
       </div>
     </Teleport>
 
+    <TorneoInternoModal :show="torneoModal" :categoria-id="categoriaId"
+                        @close="torneoModal = false" @creato="torneoCreato" />
+
   </div>
 </template>
 
@@ -411,11 +436,24 @@ import { useRoute, useRouter } from "vue-router"
 import { getPersone, getCodici, getRegistroMese, upsertRegistro, getCategorie, getGruppi, getInfortuni } from "../../api/index.js"
 import { useStore as useCategoria } from "../../store.js"
 import RegistroPrintSheet from "./RegistroPrintSheet.vue"
+import TorneoInternoModal from "./TorneoInternoModal.vue"
 
 const route = useRoute()
 const router = useRouter()
 const categoriaId = computed(() => parseInt(route.params.id))
 const { categoriaAttiva, utenteAttivo, societaAttiva } = useCategoria()
+
+// ---- il torneo del giorno ----
+// Chi puo' crearlo: admin/super_admin (come i tornei in Tornei.vue) o il mister, che e' quello
+// che segna le presenze e sa chi c'e' oggi. Il backend lo riverifica con lo stesso criterio
+const torneoModal = ref(false)
+const torneoCreatoInfo = ref(null)
+const puoCreareTorneo = computed(() =>
+  !!(utenteAttivo.value?.is_admin || utenteAttivo.value?.is_super_admin || utenteAttivo.value?.ruolo === 'mister'))
+function torneoCreato(res) {
+  torneoModal.value = false
+  torneoCreatoInfo.value = res
+}
 const isDirigente = computed(() => ['dirigente', 'segreteria', 'infermeria'].includes(utenteAttivo.value?.ruolo))
 const isPortieri = computed(() => categoriaAttiva.value?.is_portieri)
 
@@ -1060,6 +1098,50 @@ watch([anno, mese, lunedi, vista], async () => {
 .btn-print-pill:hover {
   filter: brightness(1.1);
   box-shadow: 0 4px 16px var(--color-primary-light);
+}
+
+/* Il torneo del giorno: stesso pill della Stampa ma verde, perche' e' un'azione che crea e non
+   che esporta, e i due pulsanti vicini devono distinguersi a colpo d'occhio */
+.btn-torneo-giorno {
+  background: var(--color-success);
+  border-color: var(--color-success);
+}
+.btn-torneo-giorno:hover {
+  filter: brightness(1.1);
+  box-shadow: 0 4px 16px var(--color-success);
+}
+
+/* Il banner della conferma: verde morbido, con il link che porta ai tornei */
+.banner-torneo-creato {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 1.5rem 0.75rem;
+  padding: 0.6rem 1rem;
+  background: var(--color-success-soft);
+  color: var(--color-success);
+  border: 1px solid var(--color-success);
+  border-radius: var(--radius);
+  font-size: 0.875rem;
+}
+.banner-azioni { display: flex; align-items: center; gap: 6px; }
+.btn-banner-apri {
+  background: var(--color-success);
+  color: #fff;
+  border: none;
+  border-radius: 100px;
+  padding: 0.3rem 0.9rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-banner-chiudi {
+  background: none;
+  border: none;
+  color: var(--color-success);
+  cursor: pointer;
+  font-size: 0.9rem;
 }
 
 /* ── Mese Selector Pill ── */
