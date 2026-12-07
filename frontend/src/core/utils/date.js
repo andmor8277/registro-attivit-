@@ -19,6 +19,14 @@ export function addDays(date, days) {
   return d
 }
 
+// 'AAAA-MM-GG' -> Date LOCALE a mezzanotte. new Date('2026-12-07') sarebbe UTC e a est di
+// Greenwich conterebbe il giorno giusto ma con l'ora spostata: costruito per parti resta
+// esattamente il giorno scritto, che e' cio' che le date del registro significano
+export function parseLocalDate(value) {
+  const [y, m, d] = String(value).split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+
 export function getMondayOfWeek(date = new Date()) {
   const d = new Date(date)
   const day = d.getDay()

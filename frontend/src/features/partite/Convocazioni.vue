@@ -561,7 +561,9 @@ import {
   deleteConvocazione
 } from '../../api/index.js'
 import { esportaFoglioConvocazione } from '../../core/utils/pdfConvocazione.js'
-import { senzaSecondi } from '../../core/utils/date.js'
+import { senzaSecondi, parseLocalDate } from '../../core/utils/date.js'
+import { contaPresenzeAssenze, etichettaSettimana, titoloSettimana, severitaSettimana, garePrecedenti, badgeGiaConvocato } from '../../core/utils/convocazioni.js'
+import { rangeSettimanaGara as getWeekDateRange } from '../../core/utils/convocazioni.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -688,79 +690,49 @@ const annoCorrente = oggi.getFullYear()
 const meseCorrente = oggi.getMonth() + 1
 const registroMesiCaricate = new Set()
 
-function parseLocalDate(value) {
-  const [y, m, d] = value.split('-').map(Number)
-  return new Date(y, m - 1, d)
-}
-
-function formatLocalDate(date) {
-  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
-}
-
 function getGaraReferenceDate(garaIdx = null) {
   const idx = garaIdx !== null ? garaIdx : (pickerGara.value !== null ? pickerGara.value : activeGaraIdx.value)
   const gara = convocazione.value?.gare?.[idx]
   return gara?.data || convocazione.value?.data_inizio || null
 }
 
+// Le regole di conteggio/avviso stanno in core/utils/convocazioni.js (testate da node):
+// qui resta solo la risoluzione dei refs del componente
 function getPlayerStatsForGara(playerId, garaIdx = null) {
-  const refDate = getGaraReferenceDate(garaIdx)
-  const range = getWeekDateRange(refDate)
+  const range = getWeekDateRange(getGaraReferenceDate(garaIdx))
   if (!range) return { presenze: 0, assenze: 0, hasData: false }
-  let presenze = 0
-  let assenze = 0
-  let hasData = false
-  registro.value
-    .filter(r => r.persona_id === playerId && r.data >= range.monday && r.data <= range.friday)
-    .forEach(r => {
-      hasData = true
-      if (['X', 'P', 'R'].includes(r.codice)) presenze += 1
-      if (['I', 'AI', 'AG'].includes(r.codice)) assenze += 1
-    })
-  return { presenze, assenze, hasData }
+  return contaPresenzeAssenze(
+    registro.value.filter(r => r.persona_id === playerId && r.data >= range.monday && r.data <= range.friday))
 }
 
 function getPlayerWarning(player, garaIdx = null) {
   const pId = typeof player === 'object' ? player?.id : player
   if (!pId) return ''
-  const stats = getPlayerStatsForGara(pId, garaIdx)
-  return `${stats.presenze}P · ${stats.assenze}A`
+  return etichettaSettimana(getPlayerStatsForGara(pId, garaIdx))
 }
 
 function getPlayerWarningTitle(player, garaIdx = null) {
   const pId = typeof player === 'object' ? player?.id : player
   if (!pId) return ''
-  const stats = getPlayerStatsForGara(pId, garaIdx)
-  return `Settimana precedente: ${stats.presenze} presenze, ${stats.assenze} assenze`
+  return titoloSettimana(getPlayerStatsForGara(pId, garaIdx))
 }
 
 function getPlayerWarningSeverity(player, garaIdx = null) {
   const pId = typeof player === 'object' ? player?.id : player
   if (!pId) return 'normal'
-  const stats = getPlayerStatsForGara(pId, garaIdx)
-  if (stats.assenze >= 2) return 'danger'
-  if (stats.presenze >= 2) return 'good'
-  return 'warning'
+  return severitaSettimana(getPlayerStatsForGara(pId, garaIdx))
 }
 
 function getOtherGareForPlayer(playerId, currentGaraIdx = null) {
   const curIdx = currentGaraIdx !== null ? currentGaraIdx : (pickerGara.value !== null ? pickerGara.value : activeGaraIdx.value)
-  if (!convocazione.value?.gare) return []
-  return convocazione.value.gare
-    .map((g, idx) => ({ g, idx }))
-    .filter(({ g, idx }) => idx !== curIdx && (g.giocatori || []).includes(playerId))
-    .map(({ idx }) => idx + 1)
+  return garePrecedenti(convocazione.value?.gare, playerId, curIdx)
 }
 
 function getConvocatoBadge(player, currentGaraIdx = null) {
   const pId = typeof player === 'object' ? player?.id : player
   if (!pId) return null
-  const gare = getOtherGareForPlayer(pId, currentGaraIdx)
-  if (!gare.length) return null
-  return {
-    label: `G${gare.join('·G')}`,
-    title: `Già convocato in: ${gare.map(n => 'Gara ' + n).join(', ')}`
-  }
+  const curIdx = currentGaraIdx !== null ? currentGaraIdx : (pickerGara.value !== null ? pickerGara.value : activeGaraIdx.value)
+  return badgeGiaConvocato(convocazione.value?.gare, pId, curIdx)
 }
 
 function getPlayerFullName(playerId) {
@@ -814,23 +786,6 @@ async function ensureRegistroPerData(dataStr) {
     } catch (e) {
       console.warn('Registro mese non caricato per avviso presenze', e)
     }
-  }
-}
-
-function getWeekDateRange(dataGara) {
-  if (!dataGara) return null
-  const data = parseLocalDate(dataGara)
-  const dow = data.getDay()
-  const daysSinceMonday = dow === 0 ? 6 : dow - 1
-  const mondayPrev = new Date(data)
-  mondayPrev.setDate(data.getDate() - daysSinceMonday)
-  const fridayPrev = new Date(mondayPrev)
-  fridayPrev.setDate(mondayPrev.getDate() + 4)
-  return {
-    monday: formatLocalDate(mondayPrev),
-    friday: formatLocalDate(fridayPrev),
-    mondayLabel: mondayPrev.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }),
-    fridayLabel: fridayPrev.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' })
   }
 }
 

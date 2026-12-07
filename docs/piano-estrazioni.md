@@ -42,12 +42,20 @@ spogliatoio/campo, export PDF) in componenti propri col loro CSS.
 
 ## 3. Convocazioni.vue (3291) — logica statistiche/avvisi giocatore
 
-`getPlayerStatsForGara`, `getPlayerWarning*`, `getOtherGareForPlayer`, `getConvocatoBadge`:
-trasformazioni pure su dati, oggi dentro il componente. Le regole di coerenza multi-gara sono
-sottili e nessun test le copre.
-- Azione: `core/utils/convocazioni.js` + test unitario.
-- Beneficio: le regole di avviso diventano verificabili; file a ~2800.
-- Rischio: basso.
+**FATTO (07/12/2026):** `core/utils/convocazioni.js` con le regole di dominio: conteggio
+presenze/assenze (X/P/R vs I/AI/AG, qualunque altra riga = "c'e' dato" ma ne' P ne' A),
+etichetta "2P · 1A", titolo, severita' (le ASSENZE si leggono prima: 2P/2A e' a rischio, non
+in forma), rangeSettimanaGara (la lun-ven che contiene la gara; senza data nessun range),
+garePrecedenti e badgeGiaConvocato ("G1·G3"). `parseLocalDate` spostata in date.js (dove
+stava di casa); `formatLocalDate` eliminata (duplicava getLocalDateStr). Convocazioni.vue
+3291 -> 3246: i wrapper risolvono i refs e delegano. Test: test_convocazioni_utils.sh
+(27 asserzioni, in suite).
+
+Nota di verifica: le regole sono testate da node; la pagina su DEV carica senza errori
+console, ma il rendering live degli avvisi non e' stato esercitato (il weekend di prova su
+DEV e' nel passato e la vista non popola l'elenco giocatori -- comportamento preesistente).
+La prova UI completa vuole uno scenario seminato su un weekend futuro: candidato per un
+futuro ui_convocazioni.cjs.
 
 ## 4. Tornei.vue (2436) — le 3 modali inline
 
