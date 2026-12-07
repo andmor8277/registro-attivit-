@@ -59,10 +59,22 @@ futuro ui_convocazioni.cjs.
 
 ## 4. Tornei.vue (2436) — le 3 modali inline
 
-7 riferimenti Teleport, 2130 righe di CSS. Le modali (nuovo/modifica torneo, convocazioni,
-+1) in componenti con stile proprio (pattern TorneoInternoModal, che gia' funziona).
-- Beneficio: file a ~1500; Tornei e' toccato spesso (feature attiva).
-- Rischio: medio (wiring piu' alto degli altri).
+Le modali, con i loro flag e righe (aggiornare se il file cambia):
+- riga ~374: `modalTorneo` — nuovo/modifica torneo
+- riga ~498: `modalGara` — nuova/modifica gara
+- riga ~580: `modalConv` (classe `modal-conv`) — convocazioni
+
+Note per chi esegue (sessione fresca):
+- pattern da seguire: TorneoInternoModal.vue (props `show`/`categoriaId`, emit `close`/`creato`,
+  blocco <style> proprio). La base `.modal-overlay` ora arriva da global.css: nel componente
+  estratto restano SOLO le varianti (vedi il commento in TorneoInternoModal.vue).
+- le tre modali condividono lo stato del componente (torneo in modifica, gare, convocati):
+  valutare se estrarle in UN componente con tab o in tre, leggendo prima quanto stato
+  condividono davvero -- non estrarre a priori in tre se poi si passano 15 props.
+- verifica: controllo_template + controllo_identificatori sui nuovi file, build, e le suite
+  API esistenti (test_tornei_categorie.sh, test_tornei_mister.sh) devono restare verdi; sonda
+  browser su /tornei/<cat> con le tre modali aperte (screenshot) prima e dopo.
+- obiettivo: Tornei.vue a ~1500 righe; il grosso del taglio viene dal CSS che segue le modali.
 
 ## 5. Backend tornei.py (1042) — calendario in modulo puro
 
