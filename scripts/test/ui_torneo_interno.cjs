@@ -232,12 +232,24 @@ const etichettaOggi = (() => { const [a, m, g] = DATA.split('-'); return `${g}/$
       const m = document.querySelector('.modal-torneo-interno')
       if (!m) return null
       const pill = m.querySelector('.pill-riepilogo')
-      return { aperta: !!m, pill: pill ? pill.innerText.trim() : '' }
+      // Visibilita' VERA, non sola presenza nel DOM: la modale e' Teleportata fuori dall'albero
+      // del registro, e se le sue regole overlay/box restano nel CSS scoped di Registro non la
+      // raggiungono -- il div si rende in fondo al body e all'utente "non succede niente"
+      const o = document.querySelector('.modal-overlay')
+      const pos = o ? getComputedStyle(o).position : ''
+      const r = m.getBoundingClientRect()
+      const nelViewport = r.top < innerHeight && r.bottom > 0 && r.width > 0
+      return { aperta: !!m, pill: pill ? pill.innerText.trim() : '',
+               overlayFisso: pos === 'fixed', nelViewport }
     })()`)
     if (modale && modale.pill) break
     await sleep(500)
   }
   ck('la modale si e\' aperta', modale && modale.aperta, true)
+  ck('l\'overlay e\' fisso a schermo (position:fixed, non un blocco in fondo alla pagina)',
+     modale && modale.overlayFisso, true)
+  ck('la modale e\' dentro il viewport (l\'utente la Vede senza scrollare)',
+     modale && modale.nelViewport, true)
   ck(`il pill dice i presenti veri (${nPresenti})`, modale && /\b\d+\b/.test(modale.pill) &&
      parseInt(modale.pill.match(/\d+/)[0], 10) === nPresenti, true)
 

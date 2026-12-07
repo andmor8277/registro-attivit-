@@ -402,12 +402,50 @@ async function crea() {
 </script>
 
 <style scoped>
-.modal-torneo-interno { max-width: 640px; }
+/* L'overlay e il box: DEVONO stare qui e non in Registro.vue, perche' la modale e' Teleportata
+   fuori dall'albero del registro e gli stili scoped di Registro non la raggiungono (l'elemento
+   teleported porta il data-v di QUESTO componente). Senza queste regole la modale si rende come
+   blocco in fondo al body, sotto tutta la pagina: il click "non fa niente" anche se nel DOM c'e'.
+   E' lo stesso pattern di SchedaAllenamento.vue e Allenatori.vue, che definiscono entrambe qui. */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 1rem;
+  animation: ti-fadeIn 0.2s ease-out;
+  backdrop-filter: blur(8px);
+}
+
+@keyframes ti-fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ti-scaleIn {
+  from { opacity: 0; transform: scale(0.9) translateY(10px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.modal {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 24px;
+  width: 100%;
+  box-shadow: 0 25px 60px rgba(22, 24, 29, 0.25);
+  animation: ti-scaleIn 0.3s ease-out;
+  overflow: hidden;
+}
+
+.modal-torneo-interno { max-width: 640px; max-height: 90vh; display: flex; flex-direction: column; }
 .modal-header { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--color-border); }
 .modal-header h3 { margin: 0; font-size: 1.05rem; }
 .modal-date { color: var(--color-text-secondary); font-size: 0.9rem; }
 .btn-close-modal { margin-left: auto; background: none; border: none; font-size: 1rem; cursor: pointer; color: var(--color-text-secondary); }
-.modal-body { padding: 14px 18px; overflow-y: auto; }
+.modal-body { padding: 14px 18px; overflow-y: auto; flex: 1; min-height: 0; }
 .modal-footer { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--color-border); }
 
 .stato { color: var(--color-text-secondary); padding: 20px 0; text-align: center; }
