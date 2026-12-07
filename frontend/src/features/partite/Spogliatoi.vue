@@ -795,6 +795,7 @@ import { ref, computed, onMounted } from "vue"
 import { useRouter } from "vue-router"
 import { useStore } from "../../store.js"
 import { oraPerGiorno } from "../../composables/categoriaOrari.js"
+import { partiteSovrapposte, getCanonicalDefaultDate, CANONICAL_DEFAULT_DATES, getLunesdiCorrente, formatDate, formatDateLungo } from "../../core/utils/spogliatoi.js"
 import { jsPDF } from "jspdf"
 import "jspdf-autotable"
 import {
@@ -913,16 +914,6 @@ function getGiornoLabel(dataStr) {
   return g ? `${g.nomeLungo} (${formatDate(dataStr)})` : formatDate(dataStr)
 }
 
-const CANONICAL_DEFAULT_DATES = ['2000-01-03', '2000-01-04', '2000-01-05', '2000-01-06', '2000-01-07']
-
-function getCanonicalDefaultDate(dataStr) {
-  if (!dataStr) return CANONICAL_DEFAULT_DATES[0]
-  const d = new Date(dataStr + (dataStr.length === 10 ? 'T12:00:00' : ''))
-  let dow = d.getDay()
-  if (dow < 1 || dow > 5) dow = 1
-  return CANONICAL_DEFAULT_DATES[dow - 1]
-}
-
 const giorniDefault = computed(() => {
   const nomi = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven']
   const nomiLunghi = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì']
@@ -982,21 +973,6 @@ const weekendPartiteFuori = computed(() =>
 
 const weekendPartiteFuoriCount = computed(() => weekendPartiteFuori.value.length)
 
-function formatDateLungo(dataStr) {
-  if (!dataStr || dataStr === 'Senza data') return 'Data da definire'
-  const parts = dataStr.split('-')
-  if (parts.length !== 3) return dataStr
-  const y = Number(parts[0])
-  const m = Number(parts[1])
-  const d = Number(parts[2])
-  const dt = new Date(y, m - 1, d)
-  const giorni = ['Domenica', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato']
-  const mesi = ['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre']
-  const giornoNome = giorni[dt.getDay()] || ''
-  const meseNome = mesi[dt.getMonth()] || ''
-  return `${giornoNome} ${d} ${meseNome} ${y}`
-}
-
 const weekendPartiteCasaPerGiorno = computed(() => {
   const groups = {}
   const homeMatches = weekendPartiteCasa.value
@@ -1017,38 +993,9 @@ const weekendPartiteCasaPerGiorno = computed(() => {
   }))
 })
 
-function partiteSovrapposte(p1, p2) {
-  if (!p1 || !p2) return false
-  if (p1.id === p2.id) return true
-  const d1 = p1.data_partite || ''
-  const d2 = p2.data_partite || ''
-  if (d1 !== d2) return false
-  if (!p1.ora || !p2.ora) return true
-  const [h1, m1] = p1.ora.split(':').map(Number)
-  const [h2, m2] = p2.ora.split(':').map(Number)
-  const mins1 = (h1 || 0) * 60 + (m1 || 0)
-  const mins2 = (h2 || 0) * 60 + (m2 || 0)
-  return Math.abs(mins1 - mins2) < 90
-}
-
-function getLunesdiCorrente() {
-  const oggi = new Date()
-  const giorno = oggi.getDay()
-  const diff = giorno === 0 ? -6 : 1 - giorno
-  const lunedi = new Date(oggi)
-  lunedi.setDate(oggi.getDate() + diff)
-  return getLocalDateStr(lunedi)
-}
-
 function getWeekendLabel() {
   const w = weekend.value.find(w => w.id === weekendSelezionatoId.value)
   return w ? `Weekend: ${w.nome} (${formatDate(w.data_inizio)} - ${formatDate(w.data_fine)})` : ''
-}
-
-function formatDate(dateStr) {
-  if (!dateStr) return ''
-  const [y, m, d] = dateStr.split('-')
-  return `${d}/${m}/${y}`
 }
 
 function getCatLabel(catId) {

@@ -26,13 +26,19 @@ avrebbe richiesto classi-variante ovunque: rischio alto, beneficio basso. Quindi
 
 ## 2. Spogliatoi.vue (4287) — logica pura + 2 modali
 
-- `core/utils/spogliatoi.js`: `partiteSovrapposte`, il controllo di occupazione spogliatoio
-  (riga ~1243), gli helper di date canoniche (`getCanonicalDefaultDate`, `getLunesdiCorrente`).
-  E' la logica piu' delicata del file piu' grande: testabile da node col pattern di
-  test_bilanciamento.sh (copia in .mjs + import dinamico).
-- Le 2 modali inline (edit spogliatoio/campo, export PDF) in componenti propri, col loro CSS.
-- Beneficio: file a ~2500 righe; la logica dei conflitti protetta da test unitari.
-- Rischio: basso (il pure module e' meccanico; le modali richiedono wiring props/eventi).
+**Fase 1 fatta (07/12/2026):** `core/utils/spogliatoi.js` con le funzioni davvero pure:
+`partiteSovrapposte` (la regola dei 90 minuti), `getCanonicalDefaultDate` +
+`CANONICAL_DEFAULT_DATES`, `getLunesdiCorrente`, `formatDate`, `formatDateLungo`. File a 4234
+righe. Test: `test_spogliatoi_utils.sh` (26 asserzioni, in suite) — ha subito beccato un
+difetto reale: un'ora malformata veniva trattata come NESSUN conflitto ("NaN || 0" la
+trasformava in mezzanotte), ora e' conflitto prudenziale come promesso.
+
+**Fase 2 (da fare):** i controlli di occupazione (`isSpogliatoioOccupatoWeekend`,
+`isCampoOccupatoWeekend`) leggono le mappe di assegnazione del componente e dipendono dal
+formato delle chiavi (`casa_${id}_${itemId}`): renderli puri richiede prima estrarre un
+helper per le chiavi e farlo usare a TUTTI i punti di lettura/scrittura della mappa --
+intervento piu' ampio, da fare con la suite verde e con calma. Le 2 modali inline (edit
+spogliatoio/campo, export PDF) in componenti propri col loro CSS.
 
 ## 3. Convocazioni.vue (3291) — logica statistiche/avvisi giocatore
 
