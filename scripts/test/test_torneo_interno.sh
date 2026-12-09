@@ -384,6 +384,24 @@ ck "la gara senza risultato esce dalla classifica" \
    "$(curl -s --max-time 25 -H "Authorization: Bearer $TOK_ADMIN" "$D/tornei/$TID" | python3 -c "import sys,json; d=json.load(sys.stdin); print(','.join(f\"{r['nome']}:{r['punti']}({r['gare']})\" for r in d['classifica']))" 2>/dev/null)" \
    "Rossi XI:1(1),Squadra C:1(1),Squadra B:0(0)"
 
+# ---------------------------------------------------------------- 8. eliminare
+echo
+echo "--- eliminare: chi puo', chi no ---"
+ck "il dirigente non elimina l'interno (stesso gate della creazione)" \
+   "$(cod -X DELETE "$D/tornei/$TID" -H "Authorization: Bearer $TOK_DIR")" "403"
+# Un torneo ESTERNO di prova: la regola e' per natura, non per utente
+EST=$(post "$D/tornei/" "$TOK_ADMIN" "{\"nome\":\"$P-esterno\",\"categoria_id\":$CAT}")
+ESTID=$(jq1 "$(printf '%s' "$EST" | sed '$d')" "id")
+[ -n "$ESTID" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "  FAIL torneo esterno di prova non creato"; }
+ck "il mister non elimina un torneo esterno (resta appannaggio della segreteria)" \
+   "$(cod -X DELETE "$D/tornei/$ESTID" -H "Authorization: Bearer $TOK_MISTER")" "403"
+ck "l'admin elimina il torneo esterno" \
+   "$(cod -X DELETE "$D/tornei/$ESTID" -H "Authorization: Bearer $TOK_ADMIN")" "200"
+ck "il mister elimina il proprio interno (chi lo crea lo puo' rifare da casa)" \
+   "$(cod -X DELETE "$D/tornei/$(q "SELECT id FROM tornei WHERE nome='$P-gate'")" -H "Authorization: Bearer $TOK_MISTER")" "200"
+ck "l'interno eliminato non lascia squadre orfane" \
+   "$(q "SELECT count(*) FROM tornei_squadre WHERE torneo_id NOT IN (SELECT id FROM tornei)")" "0"
+
 # ---------------------------------------------------------------- pulizia e baseline
 echo
 echo "--- ripulisco e verifico che il resto di DEV non sia stato toccato ---"

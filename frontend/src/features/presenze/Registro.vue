@@ -71,15 +71,19 @@
       </span>
     </div>
 
-    <!-- Gli interni recenti della categoria: il rientro. Dopo la creazione c'e' il banner, ma
-         chi torna il giorno dopo (o vuole il torneo di un'altra giornata) non ha un altro modo
-         per arrivarci: l'interno e' fuori dalla pagina Tornei di proposito -->
+    <!-- Gli interni recenti: il rientro. Dopo la creazione c'e' il banner, ma chi torna il
+         giorno dopo (o vuole il torneo di un'altra giornata) non ha un altro modo per
+         arrivarci: l'interno e' fuori dalla pagina Tornei di proposito. SENZA filtro per la
+         categoria attiva: chi rientra in un Registro di un'altra categoria deve trovare
+         comunque il suo torneo, e il chip nomina la categoria per distinguere i tornei che
+         si chiamano tutti "Torneo interno <data>" -->
     <div v-if="interniRecenti.length" class="striscia-interni">
       <span class="striscia-interni-label">Tornei interni:</span>
       <button v-for="t in interniRecenti" :key="t.id" class="chip-interno"
               @click="router.push('/torneo-interno/' + t.id)"
-              :title="`${t.n_squadre} squadre, ${t.n_gare} gare`">
+              :title="`${t.categoria_nome || ''} · ${t.n_squadre} squadre, ${t.n_gare} gare`">
         {{ t.nome }}
+        <span v-if="t.categoria_nome" class="chip-cat">{{ t.categoria_nome }}</span>
       </button>
     </div>
 
@@ -940,12 +944,14 @@ onMounted(async () => {
   caricaInterniRecenti()
 })
 
-// Gli interni recenti della categoria per la striscia di rientro. Non blocca il registro: se
-// la chiamata fallisce la striscia non compare, e il registro e' la pagina che deve funzionare
+// Gli interni recenti per la striscia di rientro, di TUTTE le categorie della societa': chi
+// rientra in un Registro di un'altra categoria deve trovare comunque il suo torneo. Non
+// blocca il registro: se la chiamata fallisce la striscia non compare, e il registro e' la
+// pagina che deve funzionare
 const interniRecenti = ref([])
 async function caricaInterniRecenti() {
   try {
-    const res = await getTorneiInterni(categoriaId.value)
+    const res = await getTorneiInterni()
     const tutti = (Array.isArray(res) ? res : (res?.data || []))
     interniRecenti.value = tutti.slice(0, 5)
   } catch {
@@ -1182,6 +1188,15 @@ watch([anno, mese, lunedi, vista], async () => {
 
 .chip-interno:hover {
   background: var(--color-slate-soft);
+}
+
+.chip-cat {
+  margin-left: 0.35rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  background: var(--color-bg, rgba(0,0,0,0.2));
+  color: var(--color-text-muted, #9ca3af);
+  font-size: 0.68rem;
 }
 .banner-azioni { display: flex; align-items: center; gap: 6px; }
 .btn-banner-apri {

@@ -891,10 +891,16 @@ def elenco_tornei_interni(categoria_id: Optional[int] = None, request: Request =
         n_gare = db.execute(text(
             "SELECT count(*) FROM tornei_gare WHERE torneo_id = :tid"
         ), {"tid": t.id}).scalar() or 0
+        # Il nome della categoria sta nel chip: gli interni di due categorie nello stesso
+        # giorno si chiamano tutti "Torneo interno <data>" e senza di lei sono indistinguibili
+        cat_nome = db.execute(text(
+            "SELECT c.nome || ' ' || c.anno FROM categorie c WHERE c.id = :cid"
+        ), {"cid": t.categoria_id}).scalar() if t.categoria_id else None
         risultati.append({
             "id": t.id,
             "nome": t.nome,
             "categoria_id": t.categoria_id,
+            "categoria_nome": cat_nome,
             "data_inizio": t.data_inizio.isoformat() if t.data_inizio else None,
             "n_squadre": n_squadre,
             "n_gare": n_gare,
@@ -1150,8 +1156,21 @@ def aggiorna_torneo(torneo_id: int, data: TorneoIn, db: Session = Depends(get_db
 
 @router.delete("/{torneo_id}")
 def elimina_torneo(torneo_id: int, db: Session = Depends(get_db),
-                   current_user: Utente = Depends(get_responsabile_tornei)):
+                   current_user: Utente = Depends(get_current_user)):
     torneo = _get_torneo(torneo_id, current_user, db)
+    # Il gate segue la natura del torneo: un torneo ESTERNO lo elimina chi gestisce i tornei
+    # (admin), perche' e' un oggetto della segreteria; un torneo INTERNO lo puo' eliminare chi
+    # lo puo' creare (il mister della categoria o l'admin, _gate_torneo_interno) — e' nato dal
+    # registro del giorno e "rifarlo da casa" e' una correzione legittima per chi lo governa,
+    # non un'operazione da segreteria.
+    ha_squadre = db.execute(text(
+        "SELECT 1 FROM tornei_squadre WHERE torneo_id = :tid LIMIT 1"
+    ), {"tid": torneo_id}).first()
+    if ha_squadre:
+        _gate_torneo_interno(torneo.categoria_id, current_user, db)
+    else:
+        if not (current_user.is_admin or current_user.is_super_admin):
+            raise HTTPException(status_code=403, detail="Solo il responsabile puo' eliminare i tornei")
     # La lista creata col torneo se ne va con lui: senza il torneo non e' piu' la lista di niente,
     # e lasciarla in Liste Tornei significherebbe esportare un file per un torneo che non esiste
     # piu'. Le liste create a mano (torneo_id NULL) non sono toccate.

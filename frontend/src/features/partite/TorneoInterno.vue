@@ -13,6 +13,13 @@
           {{ dataLabel }}<span v-if="categoriaNome"> · {{ categoriaNome }}</span><span v-if="torneo?.luogo"> · {{ torneo.luogo }}</span>
         </p>
       </div>
+      <button v-if="puoModificare && torneo" class="btn-elimina" @click="elimina"
+              title="Elimina il torneo con squadre, gare e classifica">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+          <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/>
+        </svg>
+        Elimina torneo
+      </button>
     </div>
 
     <div v-if="msg" class="striscia-msg" :class="msgTipo">
@@ -161,7 +168,8 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getTorneo, getTorneiInterni, salvaSquadreInterne, salvaRisultatoGara,
-         modificaGaraTorneo, getPersone, getGruppi } from '../../api/index.js'
+         modificaGaraTorneo, eliminaTorneo as eliminaTorneoApi,
+         getPersone, getGruppi } from '../../api/index.js'
 import { useStore } from '../../store.js'
 
 const route = useRoute()
@@ -354,6 +362,19 @@ async function salvaRisultato(gara) {
   }
 }
 
+// L'eliminazione e' la via per "rifarlo da casa": squadre, gare e classifica se ne vanno col
+// torneo (cascade), e si torna al registro della categoria da cui era nato. Il gate vero lo
+// fa il backend (chi puo' crearlo lo puo' eliminare); qui il confirm protegge dal click di troppo
+async function elimina() {
+  if (!window.confirm(`Eliminare "${torneo.value?.nome}"? Squadre, gare e classifica si cancellano con lui.`)) return
+  try {
+    await eliminaTorneoApi(torneoId.value)
+    router.push('/registro/' + torneo.value.categoria_id)
+  } catch (e) {
+    mostraMsg(e?.response?.data?.detail || 'Eliminazione fallita', 'errore')
+  }
+}
+
 onMounted(async () => {
   await carica()
   if (torneo.value?.is_interno) await caricaPersone()
@@ -403,6 +424,26 @@ onMounted(async () => {
 
 .btn-back:hover {
   background: var(--color-slate-soft);
+}
+
+.btn-elimina {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+  padding: 0.45rem 0.85rem;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.1);
+  color: #f87171;
+  cursor: pointer;
+  font-size: 0.85rem;
+  transition: all 0.15s;
+  flex-shrink: 0;
+}
+
+.btn-elimina:hover {
+  background: rgba(239, 68, 68, 0.2);
 }
 
 .striscia-msg {
