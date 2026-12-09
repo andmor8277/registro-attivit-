@@ -113,6 +113,15 @@ body {
   }
 }
 
+/* Il 16px non e' una questione di larghezza ma di PUNTATORE: iOS Safari zooma la pagina al focus
+   di qualunque campo sotto i 16px, e un iPad (769-1024px) e' touch ma resta fuori da max-width:768.
+   pointer: coarse = il puntatore primario e' il dito (telefoni e tablet, non i notebook touch). */
+@media (pointer: coarse) {
+  input, select, textarea {
+    font-size: 16px !important;
+  }
+}
+
 @media (max-width: 768px) and (orientation: landscape) {
   html {
     font-size: 14px;

@@ -2543,7 +2543,11 @@ li.off .pnum { background: rgba(220, 38, 38, 0.12); color: #b91c1c; }
   border-bottom: 1px dashed transparent !important;
   background: transparent !important;
   color: var(--color-text) !important;
-  font-size: 0.82rem !important;
+  /* Senza !important: su mobile (<=768px) la regola globale `input { font-size: 16px !important }`
+     deve vincere, perche' iOS Safari zooma la pagina al focus di qualunque campo sotto i 16px
+     (misurato: qui era 12.3px e Convocazioni era l'unica pagina del giro con un campo piccolo).
+     Il resto degli override resta important per battere lo stile di base degli input. */
+  font-size: 0.82rem;
   font-weight: 500 !important;
   text-align: left !important;
   padding: 2px 4px !important;
