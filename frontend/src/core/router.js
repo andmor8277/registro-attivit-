@@ -61,49 +61,49 @@ function haRuolo(user, roles = []) {
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/login', component: () => import('../features/auth/Login.vue'), name: 'login' },
-    { path: '/', component: () => import('../features/home/Home.vue'), name: 'home', meta: { requiresAuth: true } },
-    { path: '/allenatori', component: () => import('../features/allenatori/Allenatori.vue'), name: 'allenatori', meta: { requiresAuth: true, roles: RUOLI.gestioneSquadre } },
-    { path: '/responsabili', component: () => import('../features/allenatori/Responsabili.vue'), name: 'responsabili', meta: { requiresAuth: true, roles: RUOLI.responsabili } },
-    { path: '/responsabili/categorie', component: () => import('../features/allenatori/ResponsabiliCategoria.vue'), name: 'responsabili-categorie', meta: { requiresAuth: true, roles: RUOLI.responsabili } },
-    { path: '/responsabili/partite', component: () => import('../features/partite/ProgrammazionePartite.vue'), name: 'responsabili-partite', meta: { requiresAuth: true, roles: RUOLI.responsabili } },
-    { path: '/responsabili/spogliatoi', component: () => import('../features/partite/Spogliatoi.vue'), name: 'responsabili-spogliatoi', meta: { requiresAuth: true, roles: RUOLI.responsabili } },
+    { path: '/login', component: () => import('../features/auth/Login.vue'), name: 'login', meta: { title: 'Accesso' } },
+    { path: '/', component: () => import('../features/home/Home.vue'), name: 'home', meta: { requiresAuth: true, title: 'Panoramica' } },
+    { path: '/allenatori', component: () => import('../features/allenatori/Allenatori.vue'), name: 'allenatori', meta: { requiresAuth: true, roles: RUOLI.gestioneSquadre, title: 'Allenatori' } },
+    { path: '/responsabili', component: () => import('../features/allenatori/Responsabili.vue'), name: 'responsabili', meta: { requiresAuth: true, roles: RUOLI.responsabili, title: 'Responsabili' } },
+    { path: '/responsabili/categorie', component: () => import('../features/allenatori/ResponsabiliCategoria.vue'), name: 'responsabili-categorie', meta: { requiresAuth: true, roles: RUOLI.responsabili, title: 'Categorie e responsabili' } },
+    { path: '/responsabili/partite', component: () => import('../features/partite/ProgrammazionePartite.vue'), name: 'responsabili-partite', meta: { requiresAuth: true, roles: RUOLI.responsabili, title: 'Programmazione partite' } },
+    { path: '/responsabili/spogliatoi', component: () => import('../features/partite/Spogliatoi.vue'), name: 'responsabili-spogliatoi', meta: { requiresAuth: true, roles: RUOLI.responsabili, title: 'Spogliatoi' } },
     // Tornei: la stessa componente Tornei.vue serve due ingressi. Qui il responsabile (admin)
     // crea tornei e calendari; la rotta /tornei/:id qui sotto e' l'ingresso dei mister.
-    { path: '/responsabili/tornei', component: () => import('../features/partite/Tornei.vue'), name: 'responsabili-tornei', meta: { requiresAuth: true, roles: RUOLI.responsabili } },
-    { path: '/responsabili/presenze-allenatori', component: () => import('../features/allenatori/PresenzeAllenatori.vue'), name: 'responsabili-presenze-allenatori', meta: { requiresAuth: true, roles: RUOLI.responsabili } },
-    { path: '/scelta/:id', component: () => import('../features/home/Scelta.vue'), name: 'scelta', meta: { requiresAuth: true } },
-    { path: '/registro/:id', component: () => import('../features/presenze/Registro.vue'), name: 'registro', meta: { requiresAuth: true } },
-    { path: '/convocazioni/:id', component: () => import('../features/partite/Convocazioni.vue'), name: 'convocazioni', meta: { requiresAuth: true } },
-    { path: '/dati/:id', component: () => import('../features/segreteria/DatiMatricole.vue'), name: 'dati-matricole', meta: { requiresAuth: true } },
-    { path: '/liste-tornei/:id', component: () => import('../features/partite/ListeTornei.vue'), name: 'liste-tornei', meta: { requiresAuth: true } },
+    { path: '/responsabili/tornei', component: () => import('../features/partite/Tornei.vue'), name: 'responsabili-tornei', meta: { requiresAuth: true, roles: RUOLI.responsabili, title: 'Programmazione tornei' } },
+    { path: '/responsabili/presenze-allenatori', component: () => import('../features/allenatori/PresenzeAllenatori.vue'), name: 'responsabili-presenze-allenatori', meta: { requiresAuth: true, roles: RUOLI.responsabili, title: 'Presenze allenatori' } },
+    { path: '/scelta/:id', component: () => import('../features/home/Scelta.vue'), name: 'scelta', meta: { requiresAuth: true, title: 'Categoria' } },
+    { path: '/registro/:id', component: () => import('../features/presenze/Registro.vue'), name: 'registro', meta: { requiresAuth: true, title: 'Registro presenze' } },
+    { path: '/convocazioni/:id', component: () => import('../features/partite/Convocazioni.vue'), name: 'convocazioni', meta: { requiresAuth: true, title: 'Convocazioni' } },
+    { path: '/dati/:id', component: () => import('../features/segreteria/DatiMatricole.vue'), name: 'dati-matricole', meta: { requiresAuth: true, title: 'Dati e matricole' } },
+    { path: '/liste-tornei/:id', component: () => import('../features/partite/ListeTornei.vue'), name: 'liste-tornei', meta: { requiresAuth: true, title: 'Liste tornei' } },
     // "Convocazioni Tornei" per i mister: stessa componente di /responsabili/tornei, in sola
     // lettura perche' il livello di modifica lo decide il ruolo dentro Tornei.vue, non la rotta.
     // requiresAuth senza roles: come /convocazioni/:id, la visibilita' la da' la card in Scelta.vue
     // e il filtro di societa' lo fa il backend.
-    { path: '/tornei/:id', component: () => import('../features/partite/Tornei.vue'), name: 'tornei-categoria', meta: { requiresAuth: true } },
+    { path: '/tornei/:id', component: () => import('../features/partite/Tornei.vue'), name: 'tornei-categoria', meta: { requiresAuth: true, title: 'Convocazioni tornei' } },
     // Il torneo interno ha una pagina sua: squadre estratte, risultati e classifica non hanno
     // niente a che vedere con l'interfaccia dei tornei esterni (iscrizioni, liste, sezioni).
     // Il backend distingue un interno con is_interno; qui entra chi arriva dal banner del
     // Registro o dalla striscia degli interni recenti.
-    { path: '/torneo-interno/:id', component: () => import('../features/partite/TorneoInterno.vue'), name: 'torneo-interno', meta: { requiresAuth: true } },
-    { path: '/allenamenti/:id', component: () => import('../features/allenamenti/Allenamenti.vue'), name: 'allenamenti', meta: { requiresAuth: true } },
-    { path: '/scheda-allenamento/:id', component: () => import('../features/allenamenti/SchedaAllenamento.vue'), name: 'scheda-allenamento', meta: { requiresAuth: true } },
-    { path: '/admin', component: () => import('../features/admin/Admin.vue'), name: 'admin', meta: { requiresAuth: true, roles: RUOLI.superAdmin } },
-    { path: '/admin/societa', component: () => import('../features/admin/Societa.vue'), name: 'societa', meta: { requiresAuth: true, roles: RUOLI.admin } },
-    { path: '/reportistica/:id', component: () => import('../features/reportistica/Reportistica.vue'), name: 'reportistica', meta: { requiresAuth: true } },
-    { path: '/segreteria', component: () => import('../features/segreteria/Segreteria.vue'), name: 'segreteria', meta: { requiresAuth: true, roles: RUOLI.segreteria } },
-    { path: '/segreteria/scheda/:id', component: () => import('../features/segreteria/SchedaGiocatore.vue'), name: 'scheda-giocatore', meta: { requiresAuth: true, roles: RUOLI.segreteria } },
-    { path: '/segreteria/:id', component: () => import('../features/segreteria/SegreteriaCategoria.vue'), name: 'segreteria-categoria', meta: { requiresAuth: true, roles: RUOLI.segreteria } },
-    { path: '/valutazioni/:id', component: () => import('../features/segreteria/Valutazioni.vue'), name: 'valutazioni', meta: { requiresAuth: true } },
-    { path: '/infermeria', component: () => import('../features/infermeria/Infermeria.vue'), name: 'infermeria', meta: { requiresAuth: true, roles: RUOLI.infermeria } },
-    { path: '/infermeria/certificati', component: () => import('../features/infermeria/CertificatoMedico.vue'), name: 'certificati', meta: { requiresAuth: true, roles: RUOLI.certificati } },
-    { path: '/infermeria/infortunati', component: () => import('../features/infermeria/Infortunati.vue'), name: 'infortunati', meta: { requiresAuth: true, roles: RUOLI.infermeria } },
-    { path: '/scouting', component: () => import('../features/scouting/Scouting.vue'), name: 'scouting', meta: { requiresAuth: true, roles: RUOLI.scouting } },
-    { path: '/segreteria/openday', component: () => import('../features/segreteria/Openday.vue'), name: 'openday', meta: { requiresAuth: true, roles: RUOLI.segreteria } },
-    { path: '/segreteria/presenze', component: () => import('../features/segreteria/PresenzeSegreteria.vue'), name: 'presenze-segreteria', meta: { requiresAuth: true, roles: RUOLI.segreteria } },
-    { path: '/form-iscrizione', component: () => import('../features/auth/FormOnlineIscrizione.vue'), name: 'form-iscrizione' },
-    { path: '/registrazione', component: () => import('../features/auth/Registrazione.vue'), name: 'registrazione' }
+    { path: '/torneo-interno/:id', component: () => import('../features/partite/TorneoInterno.vue'), name: 'torneo-interno', meta: { requiresAuth: true, title: 'Torneo interno' } },
+    { path: '/allenamenti/:id', component: () => import('../features/allenamenti/Allenamenti.vue'), name: 'allenamenti', meta: { requiresAuth: true, title: 'Allenamenti' } },
+    { path: '/scheda-allenamento/:id', component: () => import('../features/allenamenti/SchedaAllenamento.vue'), name: 'scheda-allenamento', meta: { requiresAuth: true, title: 'Scheda allenamento' } },
+    { path: '/admin', component: () => import('../features/admin/Admin.vue'), name: 'admin', meta: { requiresAuth: true, roles: RUOLI.superAdmin, title: 'Gestione utenti' } },
+    { path: '/admin/societa', component: () => import('../features/admin/Societa.vue'), name: 'societa', meta: { requiresAuth: true, roles: RUOLI.admin, title: 'Gestione società' } },
+    { path: '/reportistica/:id', component: () => import('../features/reportistica/Reportistica.vue'), name: 'reportistica', meta: { requiresAuth: true, title: 'Reportistica' } },
+    { path: '/segreteria', component: () => import('../features/segreteria/Segreteria.vue'), name: 'segreteria', meta: { requiresAuth: true, roles: RUOLI.segreteria, title: 'Segreteria' } },
+    { path: '/segreteria/scheda/:id', component: () => import('../features/segreteria/SchedaGiocatore.vue'), name: 'scheda-giocatore', meta: { requiresAuth: true, roles: RUOLI.segreteria, title: 'Scheda giocatore' } },
+    { path: '/segreteria/:id', component: () => import('../features/segreteria/SegreteriaCategoria.vue'), name: 'segreteria-categoria', meta: { requiresAuth: true, roles: RUOLI.segreteria, title: 'Segreteria categoria' } },
+    { path: '/valutazioni/:id', component: () => import('../features/segreteria/Valutazioni.vue'), name: 'valutazioni', meta: { requiresAuth: true, title: 'Valutazioni' } },
+    { path: '/infermeria', component: () => import('../features/infermeria/Infermeria.vue'), name: 'infermeria', meta: { requiresAuth: true, roles: RUOLI.infermeria, title: 'Infermeria' } },
+    { path: '/infermeria/certificati', component: () => import('../features/infermeria/CertificatoMedico.vue'), name: 'certificati', meta: { requiresAuth: true, roles: RUOLI.certificati, title: 'Certificati medici' } },
+    { path: '/infermeria/infortunati', component: () => import('../features/infermeria/Infortunati.vue'), name: 'infortunati', meta: { requiresAuth: true, roles: RUOLI.infermeria, title: 'Infortunati' } },
+    { path: '/scouting', component: () => import('../features/scouting/Scouting.vue'), name: 'scouting', meta: { requiresAuth: true, roles: RUOLI.scouting, title: 'Scouting' } },
+    { path: '/segreteria/openday', component: () => import('../features/segreteria/Openday.vue'), name: 'openday', meta: { requiresAuth: true, roles: RUOLI.segreteria, title: 'Open day' } },
+    { path: '/segreteria/presenze', component: () => import('../features/segreteria/PresenzeSegreteria.vue'), name: 'presenze-segreteria', meta: { requiresAuth: true, roles: RUOLI.segreteria, title: 'Presenze segreteria' } },
+    { path: '/form-iscrizione', component: () => import('../features/auth/FormOnlineIscrizione.vue'), name: 'form-iscrizione', meta: { title: 'Iscrizione online' } },
+    { path: '/registrazione', component: () => import('../features/auth/Registrazione.vue'), name: 'registrazione', meta: { title: 'Registrazione' } }
   ]
 })
 
@@ -155,6 +155,12 @@ router.beforeEach(async (to, from, next) => {
   checkAppVersion()
 
   next()
+})
+
+// Titolo del tab del browser per rotta: con dieci schede aperte "THOF - The Home of Football"
+// non dice quale pagina e' quale.
+router.afterEach((to) => {
+  document.title = to.meta?.title ? `${to.meta.title} · THOF` : 'THOF - The Home of Football'
 })
 
 // Gestione trasparente dei nuovi deploy (evita errori di chunk mancanti ricaricando l'app)

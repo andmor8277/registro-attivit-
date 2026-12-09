@@ -332,6 +332,9 @@ import { ref, computed, onMounted } from "vue"
 import { useRouter } from "vue-router"
 import { useStore } from "../../store.js"
 import { getAllCategorie, updateCategoria, archiviaStagione, creaInvito as apiCreaInvito, listaInviti, rinviaInvito } from "../../api/index.js"
+import { toast } from "../../composables/useToast.js"
+import { conferma } from "../../composables/useConfirm.js"
+import { msgErrore } from "../../core/utils/errori.js"
 
 const router = useRouter()
 const { utenteAttivo, societaAttiva } = useStore()
@@ -508,7 +511,7 @@ async function impostaStagioneTutte() {
     return
   }
 
-  if (!confirm(`Impostare la stagione ${stagioneModal.value.stagione}/${stagioneModal.value.stagione + 1} per tutte le ${categorie.value.length} categorie?`)) {
+  if (!(await conferma({ titolo: 'Impostare la stagione', messaggio: `Stagione ${stagioneModal.value.stagione}/${stagioneModal.value.stagione + 1} per tutte le ${categorie.value.length} categorie.`, confermaLabel: 'Imposta' }))) {
     return
   }
 
@@ -541,7 +544,7 @@ async function impostaStagioneTutte() {
 
 function apriArchiviazione() {
   if (stagioniDisponibili.value.length === 0) {
-    alert('Nessuna stagione da archiviare. Le categorie devono avere una stagione assegnata.')
+    toast.warning('Nessuna stagione da archiviare. Le categorie devono avere una stagione assegnata.')
     return
   }
 
@@ -557,7 +560,7 @@ async function confermaArchiviazione() {
 
   const societaId = societaAttiva.value?.id || null
   if (!societaId) {
-    alert('Seleziona prima la società')
+    toast.warning('Seleziona prima la società')
     return
   }
 
@@ -567,7 +570,7 @@ async function confermaArchiviazione() {
     archiviaModal.value.show = false
     await loadCategorie()
   } catch (e) {
-    alert('Errore: ' + (e.response?.data?.detail || 'Errore sconosciuto'))
+    toast.error(msgErrore(e, 'Errore durante l\'archiviazione'))
   } finally {
     archiviaModal.value.loading = false
   }

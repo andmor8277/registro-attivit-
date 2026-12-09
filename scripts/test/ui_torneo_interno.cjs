@@ -274,8 +274,13 @@ const etichettaOggi = (() => { const [a, m, g] = DATA.split('-'); return `${g}/$
     b.dispatchEvent(new MouseEvent('click', { bubbles: true })) })()`)
   await sleep(400)
   const avviso11 = await evalJS(`document.querySelector('.pill-avviso')?.innerText || ''`)
-  ck(`con ${nPresenti} presenti a 11 l'avviso dice che le squadre non si riempiono`,
-     avviso11.includes('non si riempiono'), true)
+  // L'avviso segue la regola "i presenti non bastano per DUE squadre complete" (bilanciamento.js:
+  // nPresenti < 2*perSquadra). Con le presenze vere del giorno puo' non verificarsi: oggi 28
+  // presenti a 11 riempiono 2 squadre da 11, e l'assenza dell'avviso e' il comportamento GIUSTO.
+  // L'asserzione misura la regola, non la data: se il caso si verifica, l'avviso ci deve essere.
+  const avviso11Atteso = nPresenti < 2 * 11
+  ck(`con ${nPresenti} presenti a 11 l'avviso ${avviso11Atteso ? 'dice che le squadre non si riempiono' : 'non c\'e\' (i presenti bastano: comportamento atteso)'}`,
+     avviso11.includes('non si riempiono'), avviso11Atteso)
   // e torno a 7 per il resto del giro
   await evalJS(`(() => { const b = [...document.querySelectorAll('.modalita-toggle button')].find(x => x.innerText.includes('7 contro 7'))
     b.dispatchEvent(new MouseEvent('click', { bubbles: true })) })()`)
@@ -405,14 +410,20 @@ const etichettaOggi = (() => { const [a, m, g] = DATA.split('-'); return `${g}/$
   const gareBanner = banner ? parseInt((banner.match(/(\d+) gare/) || [])[1], 10) : NaN
   ck(`il banner dice ${gareAttese} gare`, gareBanner, gareAttese)
 
-  // Il torneo creato, dalle API: il calendario e' la regola del gioco
+  // Il torneo creato, dalle API: il calendario e' la regola del gioco.
+  // Dalla fase C (09/12) gli interni sono FUORI da GET /tornei/ di proposito (la pagina Tornei e'
+  // dei tornei esterni): l'elenco loro e' GET /tornei/interni. Il dettaglio completo (squadre,
+  // gare, classifica) resta su GET /tornei/{id}. Tra gli omonimi (il nome di default e' la data,
+  // e il titolare puo' averne creato uno oggi come il test) vale il PIU' RECENTE: e' sempre
+  // quello del test, e la pulizia mirata del wrapper non tocca mai quello del titolare.
   const torneo = await evalJS(`(async () => {
     const h = { Authorization: 'Bearer ' + localStorage.getItem('token') }
-    const r = await fetch('/api/tornei/?scope=tutte_categorie&categoria_id=${CAT}', { headers: h })
+    const r = await fetch('/api/tornei/interni?categoria_id=${CAT}', { headers: h })
     if (!r.ok) return null
     const lista = await r.json()
-    const trovato = (Array.isArray(lista) ? lista : (lista.data || [])).find(t => t.nome === ${JSON.stringify(nomeTorneo())})
-    if (!trovato) return null
+    const omonimi = (Array.isArray(lista) ? lista : (lista.data || [])).filter(t => t.nome === ${JSON.stringify(nomeTorneo())})
+    if (!omonimi.length) return null
+    const trovato = omonimi.reduce((a, b) => (b.id > a.id ? b : a))
     const d = await (await fetch('/api/tornei/' + trovato.id, { headers: h })).json()
     return d
   })()`, { awaitPromise: true })

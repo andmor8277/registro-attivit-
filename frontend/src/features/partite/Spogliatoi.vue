@@ -796,6 +796,9 @@ import { useRouter } from "vue-router"
 import { useStore } from "../../store.js"
 import { oraPerGiorno } from "../../composables/categoriaOrari.js"
 import { partiteSovrapposte, getCanonicalDefaultDate, CANONICAL_DEFAULT_DATES, getLunesdiCorrente, formatDate, formatDateLungo } from "../../core/utils/spogliatoi.js"
+import { toast } from "../../composables/useToast.js"
+import { conferma } from "../../composables/useConfirm.js"
+import { msgErrore } from "../../core/utils/errori.js"
 import { jsPDF } from "jspdf"
 import "jspdf-autotable"
 import {
@@ -2196,7 +2199,7 @@ async function salvaAssegnazioniSettimana() {
     assegnazioni: caAssignments
   })
   await caricaAssegnazioniSettimana()
-  alert('Assegnazioni settimanali salvate!')
+  toast.success('Assegnazioni settimanali salvate!')
 }
 
 async function salvaAssegnazioniWeekend() {
@@ -2269,10 +2272,10 @@ async function salvaAssegnazioniWeekend() {
       assegnazioni: caAssignments
     })
     await caricaWeekendData()
-    alert('Assegnazioni weekend salvate!')
+    toast.success('Assegnazioni weekend salvate!')
   } catch (err) {
     console.error('Errore salvataggio weekend:', err)
-    alert('Errore durante il salvataggio delle assegnazioni')
+    toast.error(msgErrore(err, 'Errore durante il salvataggio delle assegnazioni'))
   }
 }
 
@@ -2303,7 +2306,7 @@ async function salvaAssegnazioniDefault() {
       is_default: true
     })
   }
-  alert('Settimana tipo salvata!')
+  toast.success('Settimana tipo salvata!')
   await caricaAssegnazioniDefault()
 }
 
@@ -2341,18 +2344,18 @@ async function caricaAssegnazioniDefault() {
 
 async function applicaSettimanaTipo() {
   if (!haSettimanaTipo.value) {
-    alert('Nessuna settimana tipo configurata. Vai su "Settimana Tipo" per crearla.')
+    toast.warning('Nessuna settimana tipo configurata. Vai su "Settimana Tipo" per crearla.')
     return
   }
-  if (!confirm('Applicare la settimana tipo a questa settimana? Sostituirà le assegnazioni esistenti.')) return
+  if (!(await conferma({ titolo: 'Applicare la settimana tipo', messaggio: 'Sostituirà le assegnazioni esistenti di questa settimana.', confermaLabel: 'Applica' }))) return
   try {
     await applyDefaultWeekSpogliatoi(settimanaInizio.value)
     await applyDefaultWeekCampi(settimanaInizio.value)
     await caricaAssegnazioniSettimana()
-    alert('Settimana tipo applicata!')
+    toast.success('Settimana tipo applicata!')
   } catch (e) {
     console.error('Errore applicazione settimana tipo:', e)
-    alert('Errore nell\'applicazione della settimana tipo.')
+    toast.error(msgErrore(e, "Errore nell'applicazione della settimana tipo."))
   }
 }
 
@@ -2388,7 +2391,7 @@ async function salvaModal() {
 }
 
 async function eliminaFn(id, tipo) {
-  if (!confirm('Eliminare questo elemento e le sue assegnazioni?')) return
+  if (!(await conferma({ titolo: 'Eliminare elemento', messaggio: 'Verranno eliminate l\'elemento e le sue assegnazioni.', confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     if (tipo === 'spogliatoi') {
       await eliminaSpogliatoio(id)
@@ -2397,7 +2400,7 @@ async function eliminaFn(id, tipo) {
     }
   } catch (e) {
     console.error('Errore eliminazione:', e)
-    alert(e.response?.data?.detail || 'Errore durante l\'eliminazione')
+    toast.error(msgErrore(e, "Errore durante l'eliminazione"))
     return
   }
   if (tipo === 'spogliatoi') {

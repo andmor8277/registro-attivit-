@@ -283,6 +283,9 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { getOpenday, creaOpenday, eliminaOpenday, aggiornaOpenday, iscriviOpenday, disiscriviOpenday } from '../../api/index.js'
+import { toast } from '../../composables/useToast.js'
+import { conferma } from '../../composables/useConfirm.js'
+import { msgErrore } from '../../core/utils/errori.js'
 
 const router = useRouter()
 const entries = ref([])
@@ -405,12 +408,12 @@ async function carica() {
 }
 
 async function elimina(entry) {
-  if (!confirm(`Eliminare ${entry.cognome} ${entry.nome}?`)) return
+  if (!(await conferma({ titolo: 'Eliminare iscrizione', messaggio: `Eliminare ${entry.cognome} ${entry.nome}?`, confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await eliminaOpenday(entry.id)
   } catch (e) {
     console.error('Errore eliminazione:', e)
-    alert(e.response?.data?.detail || 'Errore durante l\'eliminazione')
+    toast.error(msgErrore(e, "Errore durante l'eliminazione"))
     return
   }
   await carica()
@@ -431,25 +434,23 @@ async function iscrivi(entry) {
     if (res.data?.ok) {
       await carica()
     } else {
-      alert(res.data?.detail || 'Errore nell\'iscrizione')
+      toast.error(res.data?.detail || 'Errore nell\'iscrizione')
     }
   } catch (e) {
-    const msg = e.response?.data?.detail || 'Errore nell\'iscrizione'
-    alert(msg)
+    toast.error(msgErrore(e, 'Errore nell\'iscrizione'))
   }
 }
 
 async function disiscrivi(entry) {
   if (!entry.iscritto) return
-  if (!confirm(`Disiscrivere ${entry.cognome} ${entry.nome}? Verrà scollegato dalla categoria ma i dati rimarranno.`)) return
+  if (!(await conferma({ titolo: 'Disiscrivere', messaggio: `${entry.cognome} ${entry.nome} verrà scollegato dalla categoria ma i dati rimarranno.`, confermaLabel: 'Disiscrivi', pericoloso: true }))) return
   try {
     const res = await disiscriviOpenday(entry.id)
     if (res.data?.ok) {
       await carica()
     }
   } catch (e) {
-    const msg = e.response?.data?.detail || 'Errore nella disiscrizione'
-    alert(msg)
+    toast.error(msgErrore(e, 'Errore nella disiscrizione'))
   }
 }
 

@@ -297,6 +297,9 @@ import { ref, computed, onMounted } from "vue"
 import { useRouter } from "vue-router"
 import { getCategorie, getCategoriaResponsabili, getCategoriaUtenti, assegnaCategoriaUtenti, getUtenti, deleteUtente, updateUtente } from "../../api/index.js"
 import { useStore } from "../../store.js"
+import { toast } from "../../composables/useToast.js"
+import { conferma } from "../../composables/useConfirm.js"
+import { msgErrore } from "../../core/utils/errori.js"
 const router = useRouter()
 const { societaAttiva } = useStore()
 
@@ -329,12 +332,12 @@ async function toggleAssegna(catId, uid, event) {
 }
 
 async function eliminaUtente(utente) {
-  if (!confirm(`Eliminare l'utente ${utente.cognome} ${utente.nome}?`)) return
+  if (!(await conferma({ titolo: 'Eliminare utente', messaggio: `Eliminare ${utente.cognome} ${utente.nome}?`, confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await deleteUtente(utente.id)
     await load()
   } catch (e) {
-    alert('Errore: ' + (e.response?.data?.detail || 'Errore sconosciuto'))
+    toast.error(msgErrore(e, 'Errore durante l\'eliminazione'))
   }
 }
 
@@ -345,7 +348,7 @@ async function cambiaRuolo(utente, event) {
     await load()
   } catch (e) {
     event.target.value = utente.ruolo
-    alert('Errore: ' + (e.response?.data?.detail || 'Errore sconosciuto'))
+    toast.error(msgErrore(e, 'Errore durante il cambio di ruolo'))
   }
 }
 

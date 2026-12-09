@@ -414,6 +414,9 @@ import { formatoData } from '../../core/utils/date.js'
 // Le funzioni pure sui tornei, condivise con i tre modal estratti
 import { etichettaCategoria, categorieDel, categoriaDellaGara } from '../../core/utils/tornei.js'
 import { useStore } from '../../store.js'
+// Alias obbligatorio: qui sotto esiste gia' `conferma` come ref del banner di successo (riga 120
+// del template), e importare la funzione condivisa con il suo nome sarebbe stata una collisione.
+import { conferma as chiediConferma } from '../../composables/useConfirm.js'
 // I tre modal della pagina, estratti al punto #4 del piano di estrazioni
 import ModalTorneo from './ModalTorneo.vue'
 import ModalGara from './ModalGara.vue'
@@ -945,7 +948,12 @@ async function elimina(t, sez = null) {
   const anche = altre.length
     ? `\nIl torneo e' uno solo: vengono eliminati anche ${altre.map(a => etichettaCategoria(a)).join(', ')}.`
     : ''
-  if (!confirm(`Eliminare il torneo "${t.nome}"${sez ? ' — ' + sez.titolo : ''}?${avvertenza}${anche}`)) return
+  if (!(await chiediConferma({
+    titolo: `Eliminare il torneo "${t.nome}"${sez ? ' — ' + sez.titolo : ''}?`,
+    messaggio: `${avvertenza.trim()}\n${anche.trim()}`.trim(),
+    confermaLabel: 'Elimina',
+    pericoloso: true,
+  }))) return
   try {
     await eliminaTorneo(t.id)
     conferma.value = 'Torneo eliminato'
@@ -971,7 +979,7 @@ async function garaSalvata({ torneoId, sezione }) {
 }
 
 async function eliminaGara(t, g, sez = null) {
-  if (!confirm(`Eliminare la gara ${g.avversario || g.numero || ''}?`)) return
+  if (!(await chiediConferma({ titolo: 'Eliminare gara', messaggio: `Eliminare la gara ${g.avversario || g.numero || ''}?`, confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await eliminaGaraTorneo(t.id, g.id)
     await ricaricaConCalendarioAperto(t.id, sez)

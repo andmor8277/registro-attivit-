@@ -515,6 +515,10 @@ export async function esportaFoglioConvocazione({
   } catch (e) {
     const cosa = formato === 'jpeg' ? 'JPEG' : 'PDF'
     console.error(`Errore ${cosa}:`, e)
-    alert(`Errore nella generazione del ${cosa}: ` + (e?.message || e))
+    // Import dinamico: questo modulo e' un chunk lazy caricato anche dall'APK, e un import
+    // statico del composable lo tirerebbe dentro l'entry. Il toast e' la stessa notifica
+    // non bloccante che usa il resto dell'app.
+    const { toast } = await import('../../composables/useToast.js')
+    toast.error(`Errore nella generazione del ${cosa}: ` + (e?.message || e))
   }
 }

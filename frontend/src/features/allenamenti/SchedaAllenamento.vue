@@ -339,6 +339,9 @@
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import Chart from 'chart.js/auto'
+import { toast } from '../../composables/useToast.js'
+import { conferma } from '../../composables/useConfirm.js'
+import { msgErrore } from '../../core/utils/errori.js'
 import {
   getPersone, getCategorie,
   getSchedeAllenamento, creaSchedaAllenamento, aggiornaSchedaAllenamento, eliminaSchedaAllenamento,
@@ -903,12 +906,12 @@ async function salvaScheda() {
 }
 
 async function eliminaScheda(id) {
-  if (!confirm('Eliminare questa scheda?')) return
+  if (!(await conferma({ titolo: 'Eliminare scheda', messaggio: 'La scheda e i suoi dati verranno eliminati.', confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await eliminaSchedaAllenamento(id)
   } catch (e) {
     console.error('Errore eliminazione:', e)
-    alert(e.response?.data?.detail || 'Errore durante l\'eliminazione della scheda')
+    toast.error(msgErrore(e, "Errore durante l'eliminazione della scheda"))
     return
   }
   await loadSchede()

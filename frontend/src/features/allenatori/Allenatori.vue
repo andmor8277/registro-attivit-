@@ -337,6 +337,9 @@ import { ref, computed, onMounted, watch } from "vue"
 import { useRouter } from "vue-router"
 import { getCategorie, getAllCategorie, createCategoria, updateCategoria, deleteCategoria, getStagioni, getUtenti, getCategoriaUtenti, assegnaCategoriaUtenti, importaGiocatori as importaGiocatoriApi, getCategoriaResponsabili, getSocieta } from "../../api/index.js"
 import { useStore as useCategoria } from "../../store.js"
+import { toast } from "../../composables/useToast.js"
+import { conferma } from "../../composables/useConfirm.js"
+import { msgErrore } from "../../core/utils/errori.js"
 const { utenteAttivo, societaAttiva, setSocietaAttiva } = useCategoria()
 
 const router = useRouter()
@@ -672,7 +675,7 @@ async function importaGiocatori() {
     return
   }
 
-  if (!confirm('Importare i giocatori dalla categoria corrispondente della stagione precedente?')) {
+  if (!(await conferma({ titolo: 'Importare giocatori', messaggio: 'Verranno importati i giocatori dalla categoria corrispondente della stagione precedente.', confermaLabel: 'Importa' }))) {
     return
   }
 
@@ -696,7 +699,7 @@ async function importaGiocatori() {
 
     if (newCatId) {
       const importRes = await importaGiocatoriApi(newCatId)
-      alert(importRes.data.messaggio || `Importati ${importRes.data.giocatori_importati} giocatori`)
+      toast.success(importRes.data.messaggio || `Importati ${importRes.data.giocatori_importati} giocatori`)
     }
 
     modal.value.show = false
@@ -709,12 +712,12 @@ async function importaGiocatori() {
 }
 
 async function eliminaCategoria(id) {
-  if (!confirm("Eliminare questa categoria e tutte le presenze?")) return
+  if (!(await conferma({ titolo: 'Eliminare categoria', messaggio: 'Verranno eliminate la categoria e tutte le presenze registrate.', confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await deleteCategoria(id)
   } catch (e) {
     console.error('Errore eliminazione categoria:', e)
-    alert(e.response?.data?.detail || 'Errore durante l\'eliminazione della categoria')
+    toast.error(msgErrore(e, "Errore durante l'eliminazione della categoria"))
     return
   }
   await loadCategorie()

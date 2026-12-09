@@ -862,8 +862,19 @@ const LEGGI = `(() => {
      orfana && orfana.cestino, true)
   ck('Convoca sulla riga orfana c\'e\' SPENTO e il motivo e\' nel title (assente e spento-senza-motivo, a schermo, sono la stessa cosa)',
      orfana && orfana.convocaC_e && orfana.convocaSpento === true && /categoria/.test(orfana.motivo), true)
-  await evalJS(`window.confirm = () => true`)
+  // La conferma e' la modale condivisa dell'app (non piu' window.confirm): si apre, si preme
+  // "Elimina". Se la modale non compare il click non ha effetto e il test deve dirlo, non
+  // aspettare una riga che non sparisce.
   await evalJS(`document.querySelector('.gara-riga.orfana .btn-icon.pericolo').click(); 'ok'`)
+  await sleep(400)
+  const modaleOrfana = await evalJS(`(() => {
+    const m = document.querySelector('.conferma-backdrop')
+    return m ? { aperta: true, testo: (m.querySelector('.conferma-titolo')?.innerText || '') + ' ' + (m.querySelector('.conferma-messaggio')?.innerText || '') } : { aperta: false }
+  })()`)
+  ck('la modale di conferma si apre sulla gara orfana (senza, la cancellazione non parte)',
+     modaleOrfana && modaleOrfana.aperta, true)
+  ck('e nomina la gara che si sta per eliminare', /Amichevole fuori calendario/.test(modaleOrfana?.testo || ''), true)
+  await evalJS(`(() => { const b = document.querySelector('.conferma-backdrop .conferma-btn--pericolo'); if (!b) return 'MODALE-ASSENTE'; b.click(); return 'ok' })()`)
   // Si aspetta la scomparsa della riga E la riapertura del calendario, non un tempo fisso: dopo
   // l'eliminazione la pagina ricarica la lista e il calendario, e leggere in mezzo dava un
   // etichette vuota a giro alterni (la riga sparisce prima che il calendario si ridisegni)
@@ -899,15 +910,23 @@ const LEGGI = `(() => {
 
   console.log('--- eliminare da una sezione deve nominare l\'altra categoria ---')
   await evalJS(`document.querySelector('.modal-close')?.click(); 'ok'`); await sleep(400)
-  await evalJS(`window.__conferme = []; window.confirm = m => { window.__conferme.push(m); return false }`)
   await evalJS(`(() => { const b=[...document.querySelectorAll('.categoria-sezione')[${PULC.idx}].querySelectorAll('.btn-azione')].find(x=>x.innerText.trim()==='Elimina'); b.click(); return 'ok' })()`)
   await sleep(500)
-  const conferma = await evalJS(`window.__conferme.join(' || ')`)
+  // La conferma e' la modale condivisa: il testo da asserire e' quello a schermo, e "annulla"
+  // e' il bottone secondario. Il vecchio window.confirm intercettato a false non esiste piu'.
+  const conferma = await evalJS(`(() => {
+    const m = document.querySelector('.conferma-backdrop')
+    if (!m) return ''
+    return (m.querySelector('.conferma-titolo')?.innerText || '') + ' ' + (m.querySelector('.conferma-messaggio')?.innerText || '')
+  })()`)
   console.log('   conferma:', JSON.stringify(conferma))
+  ck('la modale di conferma si apre (senza, le tre asserzioni sotto non misurerebbero niente)', conferma !== '', true)
   ck('la conferma nomina gli Esordienti, che stanno per essere cancellati insieme', /Esordienti/.test(conferma), true)
   ck('la conferma dice anche quanti giocatori si perdono', /3 giocatori/.test(conferma), true)
   ck('la conferma nomina la sezione da cui si sta eliminando', /2016 - Pulcini/.test(conferma), true)
-  ck('il torneo NON e\' stato eliminato (confirm intercettato a false)',
+  await evalJS(`document.querySelector('.conferma-backdrop .conferma-btn--annulla')?.click(); 'ok'`)
+  await sleep(400)
+  ck('il torneo NON e\' stato eliminato (annullato dalla modale)',
      await evalJS(`document.querySelectorAll('.torneo-card').length`), 2)
 
   console.log('\n--- controllo negativo: se la pagina avesse quel bug, questo file sarebbe rosso? ---')

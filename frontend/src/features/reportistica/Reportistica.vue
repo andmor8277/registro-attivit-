@@ -589,6 +589,7 @@ import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useStore } from '../../store.js'
 import { getPersone, getRegistroMese, getConvocazioni, getConvocazione, getAllCategorie, getLocalDateStr, getUploadUrl, exportTextFile, saveOrSharePdf } from '../../api/index.js'
+import { toast } from '../../composables/useToast.js'
 import { jsPDF } from 'jspdf'
 import 'jspdf-autotable'
 
@@ -1183,7 +1184,7 @@ async function esportaPdfReport() {
   } else if (reportType === 'individuale') {
     const player = indivSelectedPlayer.value
     if (!player) {
-      alert('Seleziona prima un giocatore.')
+      toast.warning('Seleziona prima un giocatore.')
       return
     }
     const nomeCompleto = `${player.cognome} ${player.nome}`

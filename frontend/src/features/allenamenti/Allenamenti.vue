@@ -331,6 +331,9 @@ import { normalizzaEsercizi, applicaCopia, puoiCopiareDa } from './copiaEsercizi
 import { jsPDF } from 'jspdf'
 import html2canvas from 'html2canvas'
 import TacticalBoard from '../../components/TacticalBoard.vue'
+import { toast } from '../../composables/useToast.js'
+import { conferma } from '../../composables/useConfirm.js'
+import { msgErrore } from '../../core/utils/errori.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -587,13 +590,13 @@ function formatDateShort(dateStr) {
 }
 
 async function deleteFromCatalogo(ex) {
-  if (!confirm(`Eliminare "${ex.titolo}" dal catalogo?`)) return
+  if (!(await conferma({ titolo: 'Eliminare dal catalogo', messaggio: `"${ex.titolo}" verrà rimosso dal catalogo condiviso.`, confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await deleteEsercizioFromCatalogo(ex.id)
     await loadCatalogo()
   } catch (e) {
     console.error('Errore eliminazione:', e)
-    alert('Errore durante l\'eliminazione')
+    toast.error(msgErrore(e, "Errore durante l'eliminazione"))
   }
 }
 
@@ -721,8 +724,12 @@ async function confermaCopia(modalita) {
     // il confirm deve NOMINARE cosa si perde: "sicuro?" non ferma nessuno, "stai per buttare 4 esercizi" sì
     const nomi = esercizi.value.map(e => e.titolo?.trim() || 'senza titolo').slice(0, 5).join(', ')
     const altri = esercizi.value.length > 5 ? ` e altri ${esercizi.value.length - 5}` : ''
-    if (!confirm(`Sostituire l'allenamento del ${aData}?\n\nVengono ELIMINATI ${esercizi.value.length} `
-      + `esercizi: ${nomi}${altri}.\nAl loro posto arrivano i ${scelto.n_esercizi} esercizi del ${daData}.`)) {
+    if (!(await conferma({
+      titolo: `Sostituire l'allenamento del ${aData}?`,
+      messaggio: `Vengono ELIMINATI ${esercizi.value.length} esercizi: ${nomi}${altri}.\nAl loro posto arrivano i ${scelto.n_esercizi} esercizi del ${daData}.`,
+      confermaLabel: 'Sostituisci',
+      pericoloso: true,
+    }))) {
       return
     }
   }
@@ -1712,7 +1719,7 @@ function saveDataToServer() {
 function openSaveToCatalogoDialog() {
   const exercisesWithTitles = esercizi.value.filter(e => e.titolo && e.titolo.trim())
   if (exercisesWithTitles.length === 0) {
-    alert('Non ci sono esercizi con titolo da condividere')
+    toast.warning('Non ci sono esercizi con titolo da condividere')
     return
   }
   exercisesWithTitles.forEach(ex => {
@@ -1731,7 +1738,7 @@ function closeCatalogoSelectDialog() {
 function confirmSaveSelectedToCatalogo() {
   const selectedExercises = esercizi.value.filter(ex => selectedForCatalogo.value[ex.id])
   if (selectedExercises.length === 0) {
-    alert('Seleziona almeno un esercizio')
+    toast.warning('Seleziona almeno un esercizio')
     return
   }
   
@@ -1788,8 +1795,10 @@ function confirmSaveSelectedToCatalogo() {
     let msg = `Condivisi ${savedCount} esercizi!`
     if (failedCount > 0) {
       msg += `\n\nFalliti: ${failedTitles.join(', ')}`
+      toast.warning(msg)
+    } else {
+      toast.success(msg)
     }
-    alert(msg)
   })
 }
 

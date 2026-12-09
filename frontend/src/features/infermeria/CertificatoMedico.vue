@@ -230,6 +230,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useStore } from '../../store.js'
 import { getCategorie, getPersone, updateScadenzaCertificato, getLocalDateStr, saveOrSharePdf } from '../../api/index.js'
+import { toast } from '../../composables/useToast.js'
 import { jsPDF } from 'jspdf'
 import 'jspdf-autotable'
 
@@ -561,7 +562,7 @@ async function generaPdfCertificati(catList, filename, shareTitle) {
 async function esportaPdfCategoria(cat) {
   const players = getFilteredPlayers(cat.id)
   if (!players || players.length === 0) {
-    alert('Nessun giocatore trovato per questa categoria.')
+    toast.warning('Nessun giocatore trovato per questa categoria.')
     return
   }
   esportandoCatId.value = cat.id
@@ -573,7 +574,7 @@ async function esportaPdfCategoria(cat) {
     await generaPdfCertificati([cat], filename, `Certificati Medici ${catLabel}`)
   } catch (err) {
     console.error('Errore esportazione PDF categoria:', err)
-    alert('Errore durante la creazione del PDF.')
+    toast.error('Errore durante la creazione del PDF.')
   } finally {
     esportandoCatId.value = null
   }
@@ -582,7 +583,7 @@ async function esportaPdfCategoria(cat) {
 async function esportaPdfTutte() {
   const catsConGiocatori = categorieOrdinate.value.filter(c => getFilteredPlayers(c.id).length > 0)
   if (catsConGiocatori.length === 0) {
-    alert('Nessun giocatore trovato da esportare.')
+    toast.warning('Nessun giocatore trovato da esportare.')
     return
   }
   esportandoTutti.value = true
@@ -591,7 +592,7 @@ async function esportaPdfTutte() {
     await generaPdfCertificati(catsConGiocatori, filename, 'Certificati Medici - Tutte le Categorie')
   } catch (err) {
     console.error('Errore esportazione PDF tutte categorie:', err)
-    alert('Errore durante la creazione del PDF.')
+    toast.error('Errore durante la creazione del PDF.')
   } finally {
     esportandoTutti.value = false
   }

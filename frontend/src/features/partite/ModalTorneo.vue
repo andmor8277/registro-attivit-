@@ -144,6 +144,7 @@ import {
   getCategoriaResponsabili, getTorneo
 } from '../../api/index.js'
 import { etichettaCategoria, categorieDel } from '../../core/utils/tornei.js'
+import { conferma } from '../../composables/useConfirm.js'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -400,7 +401,12 @@ async function togliCategoria(c) {
     : gare
       ? `\nIl backend la rifiutera': questa categoria ha ${gare} ${gare === 1 ? 'gara' : 'gare'} nel calendario.`
       : "\nIl foglio giocatori di questa categoria restera' in Liste Tornei, non verra' cancellato."
-  if (!confirm(`Rimuovere ${etichettaCategoria(c)} dal torneo "${t.nome}"?${avvertenza}`)) return
+  if (!(await conferma({
+    titolo: `Rimuovere ${etichettaCategoria(c)} dal torneo "${t.nome}"?`,
+    messaggio: avvertenza.trim(),
+    confermaLabel: 'Rimuovi',
+    pericoloso: true,
+  }))) return
   salvataggio.value = true
   try {
     await rimuoviCategoriaTorneo(t.id, Number(c.id))

@@ -138,6 +138,9 @@ import { ref, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getSocieta, createSocieta, updateSocieta, deleteSocieta, uploadSocietaFile, getMe, getUploadUrl } from '../../api/index.js'
 import { useStore } from '../../store.js'
+import { toast } from '../../composables/useToast.js'
+import { conferma } from '../../composables/useConfirm.js'
+import { msgErrore } from '../../core/utils/errori.js'
 
 const { setSocietaAttiva, societaAttiva } = useStore()
 
@@ -232,7 +235,7 @@ function modifica(s) {
 async function salva() {
   if (!isSuperAdmin.value && !editing.value) return
   if (!nuovo.value.nome) {
-    alert('Inserisci il nome della società')
+    toast.warning('Inserisci il nome della società')
     return
   }
   
@@ -265,17 +268,17 @@ async function salva() {
     await load()
     resetForm()
   } catch (e) {
-    alert('Errore: ' + (e.response?.data?.detail || e.message))
+    toast.error(msgErrore(e, 'Errore durante il salvataggio della società'))
   }
 }
 
 async function elimina(id) {
-  if (!confirm('Eliminare questa società? Attenzione: tutti i dati associati verranno eliminati!')) return
+  if (!(await conferma({ titolo: 'Eliminare società', messaggio: 'Tutti i dati associati verranno eliminati!', confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await deleteSocieta(id)
   } catch (e) {
     console.error('Errore eliminazione società:', e)
-    alert(e.response?.data?.detail || 'Errore durante l\'eliminazione della società')
+    toast.error(msgErrore(e, "Errore durante l'eliminazione della società"))
     return
   }
   await load()

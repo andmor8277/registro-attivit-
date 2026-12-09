@@ -392,6 +392,9 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useStore } from '../../store.js'
 import { getCategorie, getCategorieByStagione, getPlanningEventi, creaPlanningEvento, aggiornaPlanningEvento, eliminaPlanningEvento, getSpogliatoi, getAssegnazioniSettimana, getCampi, getCampiAssegnazioniSettimana, getInfortuni, getLocalDateStr } from '../../api/index.js'
+import { toast } from '../../composables/useToast.js'
+import { conferma } from '../../composables/useConfirm.js'
+import { msgErrore } from '../../core/utils/errori.js'
 const router = useRouter()
 const route = useRoute()
 const { categoriaAttiva, setCategoria, utenteAttivo } = useStore()
@@ -612,20 +615,20 @@ async function salvaEvento() {
     eventoModal.value.show = false
     await loadEventi()
   } catch (e) {
-    alert(e.response?.data?.detail || 'Errore salvataggio')
+    toast.error(msgErrore(e, 'Errore durante il salvataggio'))
   } finally {
     eventoModal.value.loading = false
   }
 }
 
 async function eliminaEvento() {
-  if (!confirm('Eliminare questo evento?')) return
+  if (!(await conferma({ titolo: 'Eliminare evento', messaggio: 'L\'evento verrà rimosso dal calendario.', confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await eliminaPlanningEvento(eventoModal.value.id)
     eventoModal.value.show = false
     await loadEventi()
   } catch (e) {
-    alert('Errore eliminazione')
+    toast.error(msgErrore(e, 'Errore durante l\'eliminazione'))
   }
 }
 

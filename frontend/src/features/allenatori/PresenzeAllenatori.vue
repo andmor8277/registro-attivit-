@@ -119,6 +119,8 @@
 import { ref, computed, onMounted, watch } from "vue"
 import { useRouter } from "vue-router"
 import { getCodici, getPresenzeAllenatoriMese, upsertPresenzaAllenatore, getMisterList } from "../../api/index.js"
+import { toast } from "../../composables/useToast.js"
+import { msgErrore } from "../../core/utils/errori.js"
 
 const router = useRouter()
 
@@ -201,7 +203,7 @@ async function salvaPresenza(codice) {
     console.error('Errore salvataggio presenza:', e)
     // Il modal resta aperto e si avvisa: prima la chiusura stava fuori dal catch, quindi su
     // errore si chiudeva comunque e la presenza risultava registrata senza esserlo.
-    alert(e.response?.data?.detail || 'Errore durante il salvataggio della presenza')
+    toast.error(msgErrore(e, 'Errore durante il salvataggio della presenza'))
     return
   }
   editModal.value.show = false

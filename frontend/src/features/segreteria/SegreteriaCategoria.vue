@@ -245,6 +245,9 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useStore } from '../../store.js'
 import { getPersone, getCategorie, createPersona, updatePersona, deletePersona, createPublicPersona, verifyGdpr } from '../../api/index.js'
+import { toast } from '../../composables/useToast.js'
+import { conferma } from '../../composables/useConfirm.js'
+import { msgErrore } from '../../core/utils/errori.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -382,13 +385,18 @@ function apriScheda(p) {
 }
 
 async function eliminaGiocatore(p) {
-  if (!confirm(`Eliminare ${p.cognome} ${p.nome}?\nVerranno eliminati anche i dati associati (presenze, valutazioni, infortuni, schede, liste, openday).`)) return
+  if (!(await conferma({
+    titolo: `Eliminare ${p.cognome} ${p.nome}?`,
+    messaggio: 'Verranno eliminati anche i dati associati (presenze, valutazioni, infortuni, schede, liste, openday).',
+    confermaLabel: 'Elimina',
+    pericoloso: true,
+  }))) return
   try {
     await deletePersona(p.id)
     await loadDati()
   } catch(e) {
     console.error('Error deleting:', e)
-    alert(e.response?.data?.detail || 'Errore durante l\'eliminazione')
+    toast.error(msgErrore(e, "Errore durante l'eliminazione"))
   }
 }
 
@@ -407,7 +415,7 @@ async function togglePagamentiInRegola(p, event) {
   } catch (e) {
     p.pagamenti_in_regola = !value
     console.error('Errore aggiornamento pagamenti:', e)
-    alert(e.response?.data?.detail || "Errore durante l'aggiornamento")
+    toast.error(msgErrore(e, "Errore durante l'aggiornamento"))
   }
 }
 
@@ -432,7 +440,7 @@ async function salvaPreiscrizione() {
     const token = res.data.token
     if (!token) {
       preiscrizioneModal.value.link = ''
-      alert('La preiscrizione e stata creata ma il link non e disponibile: avvisa la segreteria.')
+      toast.error('La preiscrizione e stata creata ma il link non e disponibile: avvisa la segreteria.')
       return
     }
     // Il link porta il token di possesso: prima conteneva l'ID della persona (?id=123), che

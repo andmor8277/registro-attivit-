@@ -27,7 +27,10 @@ cd "$DIR" || { echo "  0 passati, 1 falliti (prerequisiti)"; echo "  FAIL non ri
 UTIL=frontend/src/core/utils/date.js
 FOGLIO=frontend/src/core/utils/pdfConvocazione.js
 CONV=frontend/src/features/partite/Convocazioni.vue
-TORNEI=frontend/src/features/partite/Tornei.vue
+# Dal 07/12 il modal convocazione dei Tornei e' estratto in ModalConvocazione.vue e il foglio e'
+# UNO SOLO (esportaFoglioConvocazione in pdfConvocazione.js): la normalizzazione degli orari non
+# sta piu' in Tornei.vue, quindi qui si guarda il modal che la chiama, non la pagina che lo monta.
+TORNEI=frontend/src/features/partite/ModalConvocazione.vue
 
 for f in "$UTIL" "$FOGLIO" "$CONV" "$TORNEI"; do
   [ -f "$f" ] || { echo "  0 passati, 1 falliti (prerequisiti)"; echo "  FAIL manca $f"; exit 1; }
@@ -109,7 +112,7 @@ ck('e su entrambi gli orari Inizio gara del foglio',
 ck('nessun orario del foglio esce piu\' grezzo',
    (foglio.match(/gara\.(appuntamento|inizio_gara) \|\| '—'/g) || []).length, 0)
 ck('Convocazioni.vue importa la regola, non la riscrive',
-   (conv.match(/import \{ senzaSecondi \} from/g) || []).length, 1)
+   (conv.match(/import \{[^}]*\bsenzaSecondi\b[^}]*\} from '\.\.\/\.\.\/core\/utils\/date\.js'/g) || []).length, 1)
 // Conteggio ESATTO, non `>= 5`. Alla prima esecuzione era `>= 5` e le occorrenze erano esattamente 5:
 // un'asserzione a coltello, che urla per qualunque taglio e tace su qualunque aggiunta, e che infatti
 // rendeva il giro 7 del negative test "2 rossi, attesi 1" -- cioe' non sapevo quale delle due avesse
@@ -129,7 +132,7 @@ ck('chi riapre un foglio salvato normalizza l\'appuntamento',
    (conv.match(/appuntamento: senzaSecondi\(g\.appuntamento\)/g) || []).length, 1)
 ck('e normalizza anche inizio_gara sullo stesso percorso (la coppia non deve divergere)',
    (conv.match(/inizio_gara: senzaSecondi\(g\.inizio_gara\)/g) || []).length, 1)
-ck('Tornei.vue normalizza ENTRAMBI gli orari del foglio (la coppia che divergeva)',
+ck('ModalConvocazione normalizza ENTRAMBI gli orari del foglio (la coppia che divergeva)',
    [/\sappuntamento: senzaSecondi\(g\.ora_appuntamento\)/, /\sinizio_gara: senzaSecondi\(g\.ora\)/]
      .filter(r => r.test(tornei)).length, 2)
 

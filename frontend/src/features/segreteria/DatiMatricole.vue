@@ -323,6 +323,9 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useStore } from '../../store.js'
 import { getPersone, updatePersona, createPersona, deletePersona, getGruppi, createGruppo, deleteGruppo, updateGruppo, generaCf as generaCfApi, verifyGdpr } from '../../api/index.js'
+import { toast } from '../../composables/useToast.js'
+import { conferma } from '../../composables/useConfirm.js'
+import { msgErrore } from '../../core/utils/errori.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -410,7 +413,7 @@ async function togglePagamentiInRegola(p, event) {
   } catch (e) {
     p.pagamenti_in_regola = !value
     console.error('Errore aggiornamento pagamenti:', e)
-    alert(e.response?.data?.detail || "Errore durante l'aggiornamento")
+    toast.error(msgErrore(e, "Errore durante l'aggiornamento"))
   }
 }
 
@@ -462,19 +465,19 @@ function apriNuovo() {
 
 async function generaCf() {
   if (!modal.value.nome || !modal.value.cognome) {
-    alert('Inserisci nome e cognome per generare il CF')
+    toast.warning('Inserisci nome e cognome per generare il CF')
     return
   }
   if (!modal.value.data_nascita) {
-    alert('Inserisci la data di nascita per generare il CF')
+    toast.warning('Inserisci la data di nascita per generare il CF')
     return
   }
   if (!modal.value.sesso) {
-    alert('Seleziona il sesso per generare il CF')
+    toast.warning('Seleziona il sesso per generare il CF')
     return
   }
   if (!modal.value.comune_nato) {
-    alert('Inserisci il comune di nascita per generare il CF')
+    toast.warning('Inserisci il comune di nascita per generare il CF')
     return
   }
   try {
@@ -491,20 +494,20 @@ async function generaCf() {
       modal.value.cfGenerato = true
     }
   } catch (e) {
-    alert(e.response?.data?.detail || 'Errore nella generazione del CF')
+    toast.error(msgErrore(e, 'Errore nella generazione del CF'))
   }
 }
 
 async function salva() {
   if (!modal.value.cognome || !modal.value.nome) {
-    alert('Cognome e Nome sono obbligatori')
+    toast.warning('Cognome e Nome sono obbligatori')
     return
   }
   
   const cfModificato = modal.value.codice_fiscale && !modal.value.codice_fiscale.startsWith('••') && !modal.value.cfGenerato
   const telModificato = (modal.value.tel_papa && !modal.value.tel_papa.startsWith('••')) || (modal.value.tel_mamma && !modal.value.tel_mamma.startsWith('••'))
   if (!modal.value.isNuovo && !gdprSbloccato.value && (cfModificato || telModificato)) {
-    alert('Sblocca i dati GDPR prima di modificare CF o telefoni')
+    toast.warning('Sblocca i dati GDPR prima di modificare CF o telefoni')
     return
   }
 
@@ -539,19 +542,24 @@ async function salva() {
     enrichGruppoNome(persone.value)
   } catch (e) {
     console.error('Errore salvataggio:', e)
-    alert('Errore durante il salvataggio')
+    toast.error(msgErrore(e, 'Errore durante il salvataggio'))
   }
 }
 
 async function elimina() {
-  if (!confirm('Eliminare questo giocatore?\nVerranno eliminati anche i dati associati (presenze, valutazioni, infortuni, schede, liste, openday).')) return
+  if (!(await conferma({
+    titolo: 'Eliminare giocatore',
+    messaggio: 'Verranno eliminati anche i dati associati (presenze, valutazioni, infortuni, schede, liste, openday).',
+    confermaLabel: 'Elimina',
+    pericoloso: true,
+  }))) return
   try {
     await deletePersona(modal.value.id)
     modal.value.show = false
     await reloadData()
   } catch(e) {
     console.error('Errore eliminazione:', e)
-    alert(e.response?.data?.detail || 'Errore durante l\'eliminazione')
+    toast.error(msgErrore(e, "Errore durante l'eliminazione"))
   }
 }
 
@@ -595,12 +603,12 @@ async function salvaModificaGruppo() {
 }
 
 async function eliminaGruppo(g) {
-  if (!confirm('Eliminare il gruppo "' + g.nome + '"?')) return
+  if (!(await conferma({ titolo: 'Eliminare gruppo', messaggio: `Eliminare il gruppo "${g.nome}"?`, confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await deleteGruppo(g.id)
   } catch (e) {
     console.error('Errore eliminazione gruppo:', e)
-    alert(e.response?.data?.detail || 'Errore durante l\'eliminazione del gruppo')
+    toast.error(msgErrore(e, "Errore durante l'eliminazione del gruppo"))
     return
   }
   await loadGruppi()

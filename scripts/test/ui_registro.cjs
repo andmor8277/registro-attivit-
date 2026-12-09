@@ -363,7 +363,7 @@ async function main() {
 
   // ── D. il foglio di stampa, mentre lo schermo e' in vista settimana ─────────────
   console.log('--- D. il foglio di stampa resta del MESE ---')
-  await clickReale('document.querySelector(".btn-print-pill")')
+  await clickReale('document.querySelector(".btn-print-pill:not(.btn-torneo-giorno)")')
   await attendi('document.querySelector(".print-preview .print-sheet thead th.col-day")',
     { cosa: 'il foglio di stampa in anteprima' })
   const foglio = await evalJS('(() => { ' + NORM +

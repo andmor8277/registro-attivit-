@@ -290,6 +290,9 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStore } from '../../store.js'
+import { toast } from '../../composables/useToast.js'
+import { conferma } from '../../composables/useConfirm.js'
+import { msgErrore } from '../../core/utils/errori.js'
 import {
   getCategorie,
   getSegnalazioniScouting,
@@ -470,7 +473,7 @@ async function cambiaStato() {
 
 async function elimina() {
   if (!selezionata.value) return
-  if (!confirm('Eliminare definitivamente la segnalazione?')) return
+  if (!(await conferma({ titolo: 'Eliminare segnalazione', messaggio: 'La segnalazione verrà eliminata definitivamente.', confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await eliminaSegnalazioneScouting(selezionata.value.id)
     chiudiDettaglio()
@@ -525,7 +528,7 @@ async function salvaNuovoGiocatore() {
 
 async function eliminaGiocatore(g) {
   if (!selezionata.value) return
-  if (!confirm(`Rimuovere ${g.cognome || g.nome || 'il giocatore'} dalla segnalazione?`)) return
+  if (!(await conferma({ titolo: 'Rimuovere giocatore', messaggio: `Rimuovere ${g.cognome || g.nome || 'il giocatore'} dalla segnalazione?`, confermaLabel: 'Rimuovi', pericoloso: true }))) return
   const idx = selezionata.value.giocatori.findIndex(x => x.id === g.id)
   if (idx === -1) return
   selezionata.value.giocatori.splice(idx, 1)
@@ -574,7 +577,7 @@ async function salvaValutazione() {
     valutazioneOpen.value = false
     await carica()
   } catch (e) {
-    alert(e.response?.data?.detail || 'Errore nel salvataggio della valutazione')
+    toast.error(msgErrore(e, 'Errore nel salvataggio della valutazione'))
   } finally {
     valutazioneSaving.value = false
   }

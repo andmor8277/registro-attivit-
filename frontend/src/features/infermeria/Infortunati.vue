@@ -245,6 +245,9 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStore } from '../../store.js'
 import { getCategorie, getPersone, getLocalDateStr } from '../../api/index.js'
+import { toast } from '../../composables/useToast.js'
+import { conferma } from '../../composables/useConfirm.js'
+import { msgErrore } from '../../core/utils/errori.js'
 import { getInfortuni, creaInfortunio, aggiornaInfortunio, eliminaInfortunio, chiudiInfortunio } from '../../api/index.js'
 
 const router = useRouter()
@@ -376,7 +379,7 @@ function cancelNewForm() {
 async function saveNewInfortunio() {
   if (!newForm.value) return
   if (!newForm.value.data_inizio) {
-    alert('Inserisci la data dell\'infortunio')
+    toast.warning('Inserisci la data dell\'infortunio')
     return
   }
   saving.value = true
@@ -392,7 +395,7 @@ async function saveNewInfortunio() {
     newForm.value = null
     await loadInfortuni()
   } catch (e) {
-    alert(e.response?.data?.detail || 'Errore nel salvataggio')
+    toast.error(msgErrore(e, 'Errore nel salvataggio'))
   } finally {
     saving.value = false
   }
@@ -428,14 +431,14 @@ async function saveEditInfortunio() {
     editForm.value = null
     await loadInfortuni()
   } catch (e) {
-    alert(e.response?.data?.detail || 'Errore nel salvataggio')
+    toast.error(msgErrore(e, 'Errore nel salvataggio'))
   } finally {
     saving.value = false
   }
 }
 
 async function confirmClose(item) {
-  if (!confirm(`Chiudere l'infortunio di ${item.persona_cognome} ${item.persona_nome}?`)) return
+  if (!(await conferma({ titolo: 'Chiudere infortunio', messaggio: `Chiudere l'infortunio di ${item.persona_cognome} ${item.persona_nome}?`, confermaLabel: 'Chiudi' }))) return
   saving.value = true
   try {
     await chiudiInfortunio(item.id)
@@ -445,14 +448,22 @@ async function confirmClose(item) {
     }
     await loadInfortuni()
   } catch (e) {
-    alert(e.response?.data?.detail || 'Errore')
+    toast.error(msgErrore(e, 'Errore durante la chiusura'))
   } finally {
     saving.value = false
   }
 }
 
+// Il bottone "Chiudi infortunio" del modal di modifica chiamava una funzione che non esisteva
+// (beccato da controllo_template: identificatore del template senza binding): il click non faceva
+// nulla. Chiude l'infortunio in modifica riusando confirmClose, che gia' chiede conferma, chiude
+// il form e ricarica l'elenco.
+function closeInfortunio() {
+  if (editingInfortunio.value) confirmClose(editingInfortunio.value)
+}
+
 async function confirmDelete(item) {
-  if (!confirm(`Eliminare definitivamente l'infortunio di ${item.persona_cognome} ${item.persona_nome}?`)) return
+  if (!(await conferma({ titolo: 'Eliminare infortunio', messaggio: `Eliminare definitivamente l'infortunio di ${item.persona_cognome} ${item.persona_nome}?`, confermaLabel: 'Elimina', pericoloso: true }))) return
   saving.value = true
   try {
     await eliminaInfortunio(item.id)
@@ -462,7 +473,7 @@ async function confirmDelete(item) {
     }
     await loadInfortuni()
   } catch (e) {
-    alert(e.response?.data?.detail || 'Errore')
+    toast.error(msgErrore(e, 'Errore durante l\'eliminazione'))
   } finally {
     saving.value = false
   }

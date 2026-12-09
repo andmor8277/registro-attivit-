@@ -545,6 +545,8 @@
     </Teleport>
 
     <AppUpdateNotice />
+    <ConfirmDialog />
+    <ToastHost />
   </div>
 </template>
 
@@ -558,7 +560,10 @@ import { App as CapApp } from '@capacitor/app'
 import { Browser } from '@capacitor/browser'
 import { Capacitor } from '@capacitor/core'
 import { initInactivityTracker, clearActivity, isSessionExpired } from './composables/useInactivity.js'
+import { toast } from './composables/useToast.js'
 import AppUpdateNotice from './components/AppUpdateNotice.vue'
+import ConfirmDialog from './components/ConfirmDialog.vue'
+import ToastHost from './components/ToastHost.vue'
 
 const { token, setToken, utenteAttivo, setUtenteAttivo, clearToken, setStagioneCorrente, stagioneCorrente, societaAttiva, setSocietaAttiva, hideTopbar, categoriaAttiva, setCategoria } = useStore()
 const router = useRouter()
@@ -798,7 +803,9 @@ async function handleDeepUrl(urlStr) {
     } else if (regToken) {
       router.push({ path: '/registrazione', query: { reg_token: regToken } })
     } else if (authError) {
-      alert(decodeURIComponent(authError))
+      // Deep link OAuth con errore: a quel punto App e' gia' montata (questo codice gira in
+      // onMounted), quindi ToastHost esiste e la notifica arriva. Prima era un alert nativo.
+      toast.error(decodeURIComponent(authError))
     }
   } catch (e) {
     console.error('Errore gestione deep link:', e)

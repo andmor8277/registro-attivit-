@@ -1676,9 +1676,16 @@ function analizzaStatica() {
   // ── «Sostituisci»: l'unico pulsante della pagina che cancella lavoro salvato ──
   ckVero('si riapre la modale per il secondo giro', await clickBtnAzione('Copia da'), 'pulsante Copia da non trovato')
   ckVero('il giorno si riseleziona', await scegliGiornoInModale('Copia Alfa'), 'riga non trovata')
-  const nDialoghiPrimaF2 = dialoghi.length
   ckVero('«Sostituisci» e\' premuto', await premiInModale('Sostituisci'), 'pulsante assente o ancora spento')
-  const testoConferma = dialoghi.slice(nDialoghiPrimaF2).join(' | ')
+  // La conferma non e' piu' un dialogo nativo (sarebbe auto-accettato dal gestore CDP qui sotto,
+  // che resta per la lavagna nell'iframe): e' la modale condivisa dell'app, il testo si legge nel
+  // DOM e si conferma col bottone pericoloso.
+  const testoConferma = await evalJS(`(function () {
+    const m = document.querySelector('.conferma-backdrop')
+    if (!m) return ''
+    return (m.querySelector('.conferma-titolo')?.innerText || '') + ' ' + (m.querySelector('.conferma-messaggio')?.innerText || '')
+  })()`)
+  ckVero('la modale di conferma si apre (senza, le asserzioni sotto non misurerebbero niente)', testoConferma !== '', 'modale assente: il click non ha prodotto la conferma')
   // "sicuro?" non ferma nessuno: il confirm deve NOMINARE quanti e quali, perche' e' l'unica difesa prima
   // di perdere una seduta intera
   ckVero('il confirm NOMINA quanti esercizi vengono eliminati',
@@ -1688,6 +1695,7 @@ function analizzaStatica() {
   ckVero('il confirm nomina il giorno da cui arriva la fonte, con la data che mostra la pagina',
     !!dataFonteLeggibile && testoConferma.indexOf(dataFonteLeggibile) !== -1,
     `testo: '${testoConferma}' — la pagina mostra la fonte come '${dataFonteLeggibile}'`)
+  await evalJS(`(function () { const b = document.querySelector('.conferma-backdrop .conferma-btn--pericolo'); if (b) b.click(); return !!b })()`)
   await sleep(1800)
   const dopoSost = await statoCard()
   ck('«Sostituisci» lascia solo i due della fonte', dopoSost.n, 2)

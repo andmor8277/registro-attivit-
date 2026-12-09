@@ -229,6 +229,9 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStore } from '../../store.js'
 import { getUtenti, deleteUtente, resetPassword, assegnaCategorie, getCategorie, getCategoriaUtenti, getSocieta, api, creaInvito, listaInviti, eliminaInvito, rinviaInvito } from '../../api/index.js'
+import { toast } from '../../composables/useToast.js'
+import { conferma } from '../../composables/useConfirm.js'
+import { msgErrore } from '../../core/utils/errori.js'
 
 const router = useRouter()
 const { societaAttiva, utenteAttivo } = useStore()
@@ -460,12 +463,12 @@ async function load() {
 }
 
 async function eliminaUtente(id) {
-  if (!confirm('Eliminare utente?')) return
+  if (!(await conferma({ titolo: 'Eliminare utente', messaggio: "L'utente verrà eliminato definitivamente.", confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await deleteUtente(id)
   } catch (e) {
     console.error('Errore eliminazione utente:', e)
-    alert(e.response?.data?.detail || "Errore durante l'eliminazione dell'utente")
+    toast.error(msgErrore(e, "Errore durante l'eliminazione dell'utente"))
     return
   }
   await load()
@@ -479,7 +482,7 @@ async function resetsPassword(u) {
   resetErrore.value = null
   // Il pulsante non viene nemmeno reso per gli account Google-only, quindi qui si arriva solo
   // su account con una via locale gia' esistente
-  if (!confirm(`Generare una password temporanea per ${u.username}? Verra' mostrata una volta sola e l'utente sara' obbligato a cambiarla al primo accesso.`)) return
+  if (!(await conferma({ titolo: 'Password temporanea', messaggio: `Generare una password temporanea per ${u.username}? Verra' mostrata una volta sola e l'utente sara' obbligato a cambiarla al primo accesso.`, confermaLabel: 'Genera' }))) return
   // Prima non c'era try/catch: se il backend rispondeva 403 l'admin vedeva comunque il vecchio
   // alert "Password resettata!" e credeva che avesse funzionato
   try {

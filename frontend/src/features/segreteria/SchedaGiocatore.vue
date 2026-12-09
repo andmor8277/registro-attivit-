@@ -530,6 +530,7 @@ import {
   saveOrSharePdf
 } from '../../api'
 import { jsPDF } from 'jspdf'
+import { toast } from '../../composables/useToast.js'
 import html2canvas from 'html2canvas'
 import { useStore } from '../../store'
 
@@ -1020,7 +1021,7 @@ async function esportaPDF() {
     await saveOrSharePdf(pdf, filename, `Iscrizione ${cognome} ${nome}`)
   } catch (err) {
     console.error('Errore durante esportazione PDF:', err)
-    alert('Errore durante la generazione del PDF. Riprova.')
+    toast.error('Errore durante la generazione del PDF. Riprova.')
   } finally {
     if (wasEditing) {
       editMode.value = true

@@ -415,6 +415,9 @@ import { useRouter } from "vue-router"
 import { getAllCategorie, getCategoriaResponsabili, getCampiSportivi, creaPartita, aggiornaPartita, eliminaPartita as eliminaPartitaApi, getWeekend, getWeekendPartite, creaWeekend, aggiornaWeekend, eliminaWeekend as eliminaWeekendApi, exportPdf, exportJpeg, isParentCategory } from "../../api/index.js"
 import { useStore } from "../../store.js"
 import { jsPDF } from "jspdf"
+import { toast } from "../../composables/useToast.js"
+import { conferma } from "../../composables/useConfirm.js"
+import { msgErrore } from "../../core/utils/errori.js"
 import "jspdf-autotable"
 // L'intestazione e lo stile di tabella sono condivisi con Programmazione Tornei: due copie del foglio
 // di stile sono due documenti che il giorno dopo non si assomigliano piu', e qui la forma di
@@ -708,11 +711,11 @@ function chiudiModal() {
 
 async function salvaPartita() {
   if (!modal.value.categoria_id) {
-    alert('Seleziona la categoria della partita')
+    toast.warning('Seleziona la categoria della partita')
     return
   }
   if (!modal.value.data_partite) {
-    alert('Inserisci la data della partita')
+    toast.warning('Inserisci la data della partita')
     return
   }
   if (misterSelection.value === '__manuale__') {
@@ -746,18 +749,17 @@ async function salvaPartita() {
     }
   } catch (err) {
     console.error('Errore salvataggio partita:', err)
-    const msg = err.response?.data?.detail || err.message || 'Errore durante il salvataggio della partita'
-    alert(msg)
+    toast.error(msgErrore(err, 'Errore durante il salvataggio della partita'))
   }
 }
 
 async function eliminaPartita(id) {
-  if (!confirm('Eliminare questa partita?')) return
+  if (!(await conferma({ titolo: 'Eliminare partita', confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await eliminaPartitaApi(id)
   } catch (e) {
     console.error('Errore eliminazione partita:', e)
-    alert(e.response?.data?.detail || 'Errore durante l\'eliminazione della partita')
+    toast.error(msgErrore(e, "Errore durante l'eliminazione della partita"))
     return
   }
   if (weekendSelezionato.value) {
@@ -863,12 +865,12 @@ async function salvaWeekend() {
 }
 
 async function eliminaWeekendFn(id) {
-  if (!confirm('Eliminare questo weekend?')) return
+  if (!(await conferma({ titolo: 'Eliminare weekend', messaggio: 'Verranno eliminate anche le partite e le assegnazioni collegate.', confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await eliminaWeekendApi(id)
   } catch (e) {
     console.error('Errore eliminazione weekend:', e)
-    alert(e.response?.data?.detail || 'Errore durante l\'eliminazione del weekend')
+    toast.error(msgErrore(e, "Errore durante l'eliminazione del weekend"))
     return
   }
   if (weekendSelezionato.value && weekendSelezionato.value.id === id) {

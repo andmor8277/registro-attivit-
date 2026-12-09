@@ -562,6 +562,9 @@ import {
 } from '../../api/index.js'
 import { esportaFoglioConvocazione } from '../../core/utils/pdfConvocazione.js'
 import { senzaSecondi, parseLocalDate } from '../../core/utils/date.js'
+import { toast } from '../../composables/useToast.js'
+import { conferma } from '../../composables/useConfirm.js'
+import { msgErrore } from '../../core/utils/errori.js'
 import { contaPresenzeAssenze, etichettaSettimana, titoloSettimana, severitaSettimana, garePrecedenti, badgeGiaConvocato } from '../../core/utils/convocazioni.js'
 import { rangeSettimanaGara as getWeekDateRange } from '../../core/utils/convocazioni.js'
 
@@ -1230,7 +1233,7 @@ async function nuovaConvocazione() {
     await creaConvocazioneDaWeekend(weekendDisponibili.value[0])
     return
   }
-  alert("Nessun nuovo weekend programmato dal Responsabile. Le convocazioni possono essere create solo sui weekend programmati dal Responsabile in Programmazione Gare.")
+  toast.info("Nessun nuovo weekend programmato dal Responsabile. Le convocazioni possono essere create solo sui weekend programmati dal Responsabile in Programmazione Gare.")
 }
 
 async function popolaConvocazione(dataInizio, dataFine, weekendId = null) {
@@ -1271,7 +1274,7 @@ AVVISARE TEMPESTIVAMENTE L'ALLENATORE PRESENTE IN GARA IN CASO DI RITARDO O ASSE
 
 async function allineaConProgrammaGare(manualAlert = false) {
   if (!convocazione.value || !convocazione.value.data_inizio) {
-    if (manualAlert) alert('Seleziona prima le date di inizio e fine convocazione')
+    if (manualAlert) toast.warning('Seleziona prima le date di inizio e fine convocazione')
     return
   }
   try {
@@ -1279,7 +1282,7 @@ async function allineaConProgrammaGare(manualAlert = false) {
     const dataFine = convocazione.value.data_fine || dataInizio
     const partite = await caricaPartiteWeekend(dataInizio, dataFine)
     if (!partite || partite.length === 0) {
-      if (manualAlert) alert('Nessuna partita programmata trovata per questo weekend nel programma gare del responsabile.')
+      if (manualAlert) toast.warning('Nessuna partita programmata trovata per questo weekend nel programma gare del responsabile.')
       return
     }
 
@@ -1342,11 +1345,11 @@ async function allineaConProgrammaGare(manualAlert = false) {
     convocazione.value.gare = gare
     numPartite.value = gare.length
     if (manualAlert) {
-      alert('Gare sincronizzate con successo con il programma del responsabile! I giocatori convocati sono stati mantenuti.')
+      toast.success('Gare sincronizzate con successo con il programma del responsabile! I giocatori convocati sono stati mantenuti.')
     }
   } catch (err) {
     console.error('Errore allineaConProgrammaGare:', err)
-    if (manualAlert) alert('Errore durante la sincronizzazione con il programma gare')
+    if (manualAlert) toast.error('Errore durante la sincronizzazione con il programma gare')
   }
 }
 
@@ -1505,7 +1508,7 @@ AVVISARE TEMPESTIVAMENTE L'ALLENATORE PRESENTE IN GARA IN CASO DI RITARDO O ASSE
 function aggiungiNuovaGara() {
   if (!convocazione.value) return
   if (convocazione.value.gare.length >= 7) {
-    alert('Massimo 7 gare per weekend')
+    toast.warning('Massimo 7 gare per weekend')
     return
   }
   const nextNum = convocazione.value.gare.length + 1
@@ -1516,12 +1519,12 @@ function aggiungiNuovaGara() {
   activeGaraIdx.value = convocazione.value.gare.length - 1
 }
 
-function rimuoviGara(idx) {
+async function rimuoviGara(idx) {
   if (!convocazione.value || convocazione.value.gare.length <= 1) {
-    alert('Deve essere presente almeno una gara nel weekend')
+    toast.warning('Deve essere presente almeno una gara nel weekend')
     return
   }
-  if (!confirm(`Sei sicuro di voler rimuovere Gara ${idx + 1}?`)) return
+  if (!(await conferma({ titolo: `Rimuovere Gara ${idx + 1}?`, confermaLabel: 'Rimuovi', pericoloso: true }))) return
   convocazione.value.gare.splice(idx, 1)
   convocazione.value.gare.forEach((g, i) => { g.numero = i + 1 })
   numPartite.value = convocazione.value.gare.length
@@ -1610,11 +1613,10 @@ async function salva() {
     if (convocazioneId.value) {
       await caricaConvocazione(convocazioneId.value)
     }
-    alert('Salvato!')
+    toast.success('Salvato!')
   } catch (err) {
     console.error('Errore salvataggio convocazione:', err)
-    const errMsg = err.response?.data?.detail || err.message || 'Errore sconosciuto'
-    alert('Errore durante il salvataggio: ' + errMsg)
+    toast.error(msgErrore(err, 'Errore durante il salvataggio'))
   }
 }
 
@@ -1655,12 +1657,12 @@ function esportaJPEG() {
 
 async function elimina() {
   if (!convocazioneId.value) return
-  if (!confirm('Eliminare questa convocazione?')) return
+  if (!(await conferma({ titolo: 'Eliminare convocazione', messaggio: 'Il foglio di convocazione verrà eliminato.', confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await deleteConvocazione(convocazioneId.value)
   } catch (e) {
     console.error('Errore eliminazione convocazione:', e)
-    alert(e.response?.data?.detail || 'Errore durante l\'eliminazione della convocazione')
+    toast.error(msgErrore(e, "Errore durante l'eliminazione della convocazione"))
     return
   }
   convocazione.value = null
@@ -1684,7 +1686,7 @@ function nuovoGiocatoreScouting() {
 
 function apriScouting() {
   if (!convocazioneId.value || !garaAttiva.value?.id) {
-    alert('Salva prima la convocazione per poter creare una segnalazione scouting')
+    toast.warning('Salva prima la convocazione per poter creare una segnalazione scouting')
     return
   }
   scoutingModal.value = {
@@ -1711,7 +1713,7 @@ async function inviaScouting() {
     .map(g => ({ ...g, squadra: g.squadra || scoutingModal.value.squadra_avversaria || null }))
     .filter(g => g.nome || g.cognome)
   if (giocatori.length === 0) {
-    alert('Aggiungi almeno un giocatore con nome o cognome')
+    toast.warning('Aggiungi almeno un giocatore con nome o cognome')
     return
   }
   scoutingModal.value.loading = true
@@ -1727,9 +1729,9 @@ async function inviaScouting() {
       giocatori
     })
     scoutingModal.value.open = false
-    alert('Segnalazione inviata a Scouting')
+    toast.success('Segnalazione inviata a Scouting')
   } catch (e) {
-    alert('Errore: ' + (e.response?.data?.detail || e.message))
+    toast.error(msgErrore(e, 'Errore durante l\'invio della segnalazione'))
   } finally {
     scoutingModal.value.loading = false
   }

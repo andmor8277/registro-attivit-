@@ -85,10 +85,15 @@ ck "il vuoto e' zero, non uno" "$(quante "")" "0"
 
 echo
 echo "=== il caso reale: il campo sbagliato cancellava il backup appena fatto ==="
-# la release di PROD, byte per byte com'e' stata misurata
-cat > "$TMP/reale.json" <<'JSON'
+# la release di PROD, byte per byte com'e' stata misurata -- TRANNE published_at, che qui e'
+# relativo (ieri). A data fissa la fixture e' una bomba a orologeria: il cutoff e' "14 giorni fa"
+# e dal 25/11/2026 la release fittizia diventava "vecchia" anche per il codice GIUSTO, che la
+# cancellava e la guardia anti-cancellazione-tutto usciva 3. L'essenza del caso resta: created_at
+# di settembre (l'anomalia misurata) contro published_at fresco, che e' la coppia che il campo
+# sbagliato confondeva.
+cat > "$TMP/reale.json" <<JSON
 [{"id":456253387,"tag_name":"backup-20261124_123319",
-  "created_at":"2026-09-25T07:27:04Z","published_at":"2026-11-24T12:33:20Z","draft":false}]
+  "created_at":"2026-09-25T07:27:04Z","published_at":"$(giorni_fa 1)","draft":false}]
 JSON
 lancia "$TMP/reale.json" --cutoff "$CUTOFF"
 ckn  "la release creata oggi NON viene cancellata (era QUELLO il difetto)" "$(quante "$OUT")" 0

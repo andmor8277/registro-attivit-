@@ -171,6 +171,7 @@ import { getTorneo, getTorneiInterni, salvaSquadreInterne, salvaRisultatoGara,
          modificaGaraTorneo, eliminaTorneo as eliminaTorneoApi,
          getPersone, getGruppi } from '../../api/index.js'
 import { useStore } from '../../store.js'
+import { conferma } from '../../composables/useConfirm.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -366,7 +367,7 @@ async function salvaRisultato(gara) {
 // torneo (cascade), e si torna al registro della categoria da cui era nato. Il gate vero lo
 // fa il backend (chi puo' crearlo lo puo' eliminare); qui il confirm protegge dal click di troppo
 async function elimina() {
-  if (!window.confirm(`Eliminare "${torneo.value?.nome}"? Squadre, gare e classifica si cancellano con lui.`)) return
+  if (!(await conferma({ titolo: `Eliminare "${torneo.value?.nome}"?`, messaggio: 'Squadre, gare e classifica si cancellano con lui.', confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await eliminaTorneoApi(torneoId.value)
     router.push('/registro/' + torneo.value.categoria_id)

@@ -160,6 +160,9 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getPersone, getCategorie, getListeTorneo, creaListaTorneo, eliminaListaTorneo, getGiocatoriLista, aggiungiGiocatoreLista, rimuoviGiocatoreLista, verifyGdpr, saveOrSharePdf } from '../../api/index.js'
 import { jsPDF } from 'jspdf'
+import { toast } from '../../composables/useToast.js'
+import { conferma } from '../../composables/useConfirm.js'
+import { msgErrore } from '../../core/utils/errori.js'
 import 'jspdf-autotable'
 import { useStore } from '../../store.js'
 const route = useRoute()
@@ -325,12 +328,12 @@ async function creaLista() {
 }
 
 async function eliminaLista(lista) {
-  if (!confirm(`Eliminare la lista "${lista.nome}"?`)) return
+  if (!(await conferma({ titolo: 'Eliminare lista', messaggio: `Eliminare la lista "${lista.nome}"?`, confermaLabel: 'Elimina', pericoloso: true }))) return
   try {
     await eliminaListaTorneo(lista.id)
   } catch (e) {
     console.error('Errore eliminazione lista:', e)
-    alert(e.response?.data?.detail || 'Errore durante l\'eliminazione della lista')
+    toast.error(msgErrore(e, "Errore durante l'eliminazione della lista"))
     return
   }
   if (selectedListaId.value === lista.id) {
@@ -365,7 +368,7 @@ function goBack() {
 async function exportPdf() {
   const lista = listeList.value.find(l => l.id === selectedListaId.value)
   if (!lista || giocatoriLista.value.length === 0) {
-    alert('Nessun giocatore da esportare')
+    toast.warning('Nessun giocatore da esportare')
     return
   }
 
