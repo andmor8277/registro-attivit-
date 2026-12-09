@@ -95,12 +95,21 @@ non un difetto dell'estrazione.
 
 ## 5. Backend tornei.py (1042) — calendario in modulo puro
 
-`_gare_round_robin` (circle method) e `_ora_sommata` in `app/utils/calendario.py`: la regola
-del gioco testabile senza FastAPI né client, come gia' fatto lato frontend con
-bilanciamento.js.
-- Beneficio: test diretti del round-robin (coppie uniche, N(N-1)/2 gare, mezzanotte); router
-  piu' leggibile.
-- Rischio: basso (spostamento + import).
+**FATTO (09/12/2026).** `gare_round_robin` e `ora_sommata` in `app/utils/calendario.py`
+(nomi pubblici, come `genera_codice_fiscale`/`send_email`), spostate VERBATIM da tornei.py;
+i due chiamanti di `POST /tornei/interno` importano dal modulo. tornei.py 1042 -> 1008.
+
+Test: `test_calendario_utils.sh` (**49** asserzioni, in suite): le proprieta' promesse per
+N=2..8 (N(N-1)/2 gare, ogni coppia una volta, nessuno contro se stesso, N-1 gare a squadra,
+riposo una volta a testa con N dispari), il golden N=4 — l'unico discriminante
+dell'alternanza del campo, perche' senza lo scambio `r % 2` le coppie restano le stesse e
+solo le giornate esatte lo vedono — e N=3, la mezzanotte di `ora_sommata`, e il wiring (il
+router non porta piu' le sue copie e usa LE STESSE funzioni del modulo). Esegue le funzioni
+vere nel container backend (`docker exec python -`), senza DB ne' API. **Provato che sa
+fallire**: rosso prima del deploy (modulo assente), e in locale due mutazioni viste rosse
+(scambio `r % 2` tolto -> golden N=4 rosso; `% 24` -> `% 25` -> "24:10" invece di "00:10").
+Verificato anche il percorso end-to-end: `test_torneo_interno.sh` 45/0 (POST /tornei/interno
+-> DB: 3 squadre -> 3 gare, orari scaglionati 15:00/15:40/16:20).
 
 ## 6. Registro.vue (2028) — completa l'opera
 

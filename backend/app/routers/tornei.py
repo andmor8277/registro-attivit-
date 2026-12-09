@@ -15,6 +15,10 @@ from app.routers.auth import get_current_user
 # produrre. Non c'e' ciclo: categorie.py non importa questo modulo
 from app.routers.categorie import RUOLI_RESPONSABILI
 from app.core.deps import get_societa_filter, resolve_tenant_societa_id
+# Le regole del calendario interno (metodo del cerchio, scaglione orari) sono in app/utils:
+# funzioni pure, testabili senza FastAPI ne' DB (test_calendario_utils.sh). Importate e non
+# riscritte: due copie della stessa regola divergono al primo torneo.
+from app.utils.calendario import gare_round_robin, ora_sommata
 
 router = APIRouter(prefix="/tornei", tags=["tornei"])
 
@@ -689,7 +693,7 @@ def crea_torneo_interno(data: TorneoInternoIn, request: Request = None,
         gare_salvate = []
         numero = 0
         ora = data.ora_inizio
-        for giornata in _gare_round_robin(nomi_squadre):
+        for giornata in gare_round_robin(nomi_squadre):
             for casa, ospite in giornata:
                 numero += 1
                 gara = TorneoGara(
@@ -707,7 +711,7 @@ def crea_torneo_interno(data: TorneoInternoIn, request: Request = None,
                                      "avversario": gara.avversario, "data": str(gara.data or ""),
                                      "ora": gara.ora})
                 if ora is not None:
-                    ora = _ora_sommata(ora, data.scaglione_minuti)
+                    ora = ora_sommata(ora, data.scaglione_minuti)
 
         db.commit()
     except HTTPException:
@@ -805,44 +809,6 @@ def _gate_torneo_interno(categoria_id: int, current_user: Utente, db: Session) -
             "(o un amministratore)."))
     raise HTTPException(status_code=403, detail=(
         "Solo il mister della categoria o un amministratore possono creare un torneo interno"))
-
-
-def _gare_round_robin(nomi: List[str]) -> List[List[tuple]]:
-    """Le accoppiate dell'andata: ogni squadra incontra ogni altra UNA volta (N squadre ->
-    N*(N-1)/2 gare). Metodo del cerchio: la prima resta ferma, le altre ruotano di un posto a
-    ogni giornata; con N dispari il posto libero e' il riposo e quel round produce una gara in meno.
-
-    Il campo si alterna a ogni giornata (chi era casa diventa ospite) per non regalare due gare
-    di fila sullo stesso campo alla stessa coppia.
-    """
-    squadre = list(nomi)
-    if len(squadre) % 2:
-        squadre.append(None)  # il riposo: la squadra che ci capita non gioca quella giornata
-    n = len(squadre)
-    giornate = []
-    for r in range(n - 1):
-        gare = []
-        for i in range(n // 2):
-            casa, ospite = squadre[i], squadre[n - 1 - i]
-            if casa is None or ospite is None:
-                continue
-            if r % 2:
-                casa, ospite = ospite, casa
-            gare.append((casa, ospite))
-        if gare:
-            giornate.append(gare)
-        squadre = [squadre[0]] + [squadre[-1]] + squadre[1:-1]
-    return giornate
-
-
-def _ora_sommata(ora: str, minuti: int) -> str:
-    """'15:00' + 40 -> '15:40'; attraversa la mezzanotte ripartendo da 00:00 (un torneo serale
-    che sfora e' piu' credibile di un ValueError)."""
-    h, m = ora.split(":")
-    tot = int(h) * 60 + int(m) + minuti
-    return f"{(tot // 60) % 24:02d}:{tot % 60:02d}"
-
-
 
 
 @router.put("/{torneo_id}")
