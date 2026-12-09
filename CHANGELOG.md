@@ -489,3 +489,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Giro A - UX browser classico: login con Google primario e credenziali richiudibili (chiuse di default, le apre chi ne ha bisogno), toast e conferme condivise al posto degli alert/confirm nativi, titolo della pagina per rotta
+
+## [7.25.0] - 2026-12-09
+
+### Added
+- Mobile: PWA installabile dal browser (manifest, icone PNG per Android e iOS) e input sempre a 16px sul touch — niente zoom di iOS al focus, ora anche su tablet
