@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.25.0**.
+La versione attuale è **v7.26.0**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -112,6 +112,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.26.0 (2026-12-09)
+
+- Sicurezza: la sessione del browser vive in un cookie httpOnly (thof_session) — il JWT non è più in localStorage dove qualunque script iniettato lo leggerebbe; nuovo POST /auth/logout che chiude davvero la sessione (prima il JWT restava valido 30 giorni); APK invariato con Bearer
 ### 🎉 Novità v7.25.0 (2026-12-09)
 
 - Mobile: PWA installabile dal browser (manifest, icone PNG per Android e iOS) e input sempre a 16px sul touch — niente zoom di iOS al focus, ora anche su tablet

@@ -494,3 +494,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Mobile: PWA installabile dal browser (manifest, icone PNG per Android e iOS) e input sempre a 16px sul touch — niente zoom di iOS al focus, ora anche su tablet
+
+## [7.26.0] - 2026-12-09
+
+### Added
+- Sicurezza: la sessione del browser vive in un cookie httpOnly (thof_session) — il JWT non è più in localStorage dove qualunque script iniettato lo leggerebbe; nuovo POST /auth/logout che chiude davvero la sessione (prima il JWT restava valido 30 giorni); APK invariato con Bearer
