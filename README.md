@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.22.0**.
+La versione attuale è **v7.23.0**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -109,6 +109,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.23.0 (2026-12-09)
+
+- Torneo interno: pagina dedicata con le squadre estratte, risultati e classifica; si rientra dai chip del Registro e si elimina dalla pagina
 ### 🎉 Novità v7.22.0 (2026-12-07)
 
 - Torneo del giorno: dal registro presenze a squadre equilibrate e calendario andata, con portieri uno per squadra e bilanciamento sulle schede valutative

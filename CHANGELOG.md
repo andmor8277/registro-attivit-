@@ -479,3 +479,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Torneo del giorno: dal registro presenze a squadre equilibrate e calendario andata, con portieri uno per squadra e bilanciamento sulle schede valutative
+
+## [7.23.0] - 2026-12-09
+
+### Added
+- Torneo interno: pagina dedicata con le squadre estratte, risultati e classifica; si rientra dai chip del Registro e si elimina dalla pagina
