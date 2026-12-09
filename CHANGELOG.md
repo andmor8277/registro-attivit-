@@ -484,3 +484,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Torneo interno: pagina dedicata con le squadre estratte, risultati e classifica; si rientra dai chip del Registro e si elimina dalla pagina
+
+## [7.24.0] - 2026-12-09
+
+### Added
+- Giro A - UX browser classico: login con Google primario e credenziali richiudibili (chiuse di default, le apre chi ne ha bisogno), toast e conferme condivise al posto degli alert/confirm nativi, titolo della pagina per rotta

@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.23.0**.
+La versione attuale è **v7.24.0**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -110,6 +110,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.24.0 (2026-12-09)
+
+- Giro A - UX browser classico: login con Google primario e credenziali richiudibili (chiuse di default, le apre chi ne ha bisogno), toast e conferme condivise al posto degli alert/confirm nativi, titolo della pagina per rotta
 ### 🎉 Novità v7.23.0 (2026-12-09)
 
 - Torneo interno: pagina dedicata con le squadre estratte, risultati e classifica; si rientra dai chip del Registro e si elimina dalla pagina
