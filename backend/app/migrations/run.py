@@ -1928,6 +1928,51 @@ def run_migrations():
                 print(f"Migration warning (persone.data_uscita): {e}")
                 conn.rollback()
 
+            # Le squadre di un torneo interno collegate alle gare + il risultato. Le gare dei
+            # tornei normali le lasciano NULL: li' l'avversario e' una squadra esterna che esiste
+            # solo nella stringa. Il backfill qui sotto aggancia retroattivamente le gare degli
+            # interni creati prima che le colonne esistessero: l'avversario di quelle gare e'
+            # "Squadra A vs Squadra B" con i nomi ESATTI delle squadre (li ha scritti il POST
+            # /interno dallo stesso elenco), quindi split_part e' un match sicuro. Idempotente:
+            # tocca solo le righe ancora senza squadra_casa_id, cosi' se un nome squadra cambia
+            # dopo il backfill la gara non viene riagganciata a un nome vecchio.
+            try:
+                for col, ddl in [("squadra_casa_id", "INTEGER REFERENCES tornei_squadre(id)"),
+                                 ("squadra_ospite_id", "INTEGER REFERENCES tornei_squadre(id)"),
+                                 ("gol_casa", "INTEGER"),
+                                 ("gol_ospite", "INTEGER")]:
+                    esiste = conn.execute(text(
+                        "SELECT 1 FROM information_schema.columns "
+                        "WHERE table_schema = current_schema() AND table_name = 'tornei_gare' "
+                        "  AND column_name = :c"
+                    ), {"c": col}).first()
+                    if not esiste:
+                        conn.execute(text(f"ALTER TABLE tornei_gare ADD COLUMN {col} {ddl}"))
+                        conn.commit()
+                        print(f"Migration: tornei_gare.{col} aggiunta")
+                agganciate = conn.execute(text("""
+                    UPDATE tornei_gare g
+                    SET squadra_casa_id = s.id
+                    FROM tornei_squadre s
+                    WHERE g.torneo_id = s.torneo_id
+                      AND g.squadra_casa_id IS NULL
+                      AND split_part(g.avversario, ' vs ', 1) = s.nome
+                """))
+                conn.execute(text("""
+                    UPDATE tornei_gare g
+                    SET squadra_ospite_id = s.id
+                    FROM tornei_squadre s
+                    WHERE g.torneo_id = s.torneo_id
+                      AND g.squadra_ospite_id IS NULL
+                      AND split_part(g.avversario, ' vs ', 2) = s.nome
+                """))
+                conn.commit()
+                if agganciate.rowcount:
+                    print(f"Migration: backfill squadre interne su {agganciate.rowcount} gare")
+            except Exception as e:
+                print(f"Migration warning (tornei_gare squadre interne): {e}")
+                conn.rollback()
+
         finally:
             if has_lock:
                 try:

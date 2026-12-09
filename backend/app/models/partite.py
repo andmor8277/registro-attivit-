@@ -151,6 +151,17 @@ class TorneoGara(Base):
     campo = Column(String(120), nullable=True)
     indirizzo = Column(String(200), nullable=True)
     note = Column(Text, nullable=True)
+    # Le squadre di un torneo INTERNO, collegate alla gara. Nelle gare di un torneo normale
+    # restano NULL: li' l'avversario e' una squadra esterna che esiste solo nella stringa.
+    # Servono strutturate e non solo dentro avversario ("Squadra A vs Squadra B") perche' il
+    # risultato (gol_casa/gol_ospite) e la classifica hanno bisogno di sapere CHI ha segnato
+    # cosa: spezzare la stringa per capirlo sarebbe un parser su un dato che il modello puo'
+    # tenere pulito. Il backfill in migrations/run.py aggancia retroattivamente le gare degli
+    # interni creati prima che queste colonne esistessero.
+    squadra_casa_id = Column(Integer, ForeignKey("tornei_squadre.id"), nullable=True)
+    squadra_ospite_id = Column(Integer, ForeignKey("tornei_squadre.id"), nullable=True)
+    gol_casa = Column(Integer, nullable=True)
+    gol_ospite = Column(Integer, nullable=True)
 
 
 class ListaTorneo(Base):

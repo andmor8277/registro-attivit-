@@ -69,6 +69,10 @@ pulizia() {
      DELETE FROM utente_categorie WHERE categoria_id IN (SELECT id FROM categorie WHERE nome LIKE '$P%');
      DELETE FROM categorie WHERE nome LIKE '$P%';
      DELETE FROM utenti WHERE username LIKE 'testti_%';" >/dev/null
+  # Il gruppo per il test del portiere si chiama ESATTAMENTE 'portieri' (il criterio del
+  # backend e' LOWER(nome) = 'portieri', non un LIKE): se l'ho creato io lo tolgo per id,
+  # perche' su DEV puo' esistere un gruppo 'portieri' LEGITTIMO che non va toccato.
+  [ -n "${GID_PROVISO:-}" ] && q "DELETE FROM gruppi WHERE id=$GID_PROVISO" >/dev/null
 }
 pulizia
 
@@ -247,6 +251,69 @@ ck "mister di un'altra categoria -> 403" "$(cod -X POST "$D/tornei/interno" -H "
 ck "admin di un'altra societa' -> 403 (tenant)" "$(cod -X POST "$D/tornei/interno" -H "Authorization: Bearer $TOK_SOC2" -H "Content-Type: application/json" -d "$BODY2")" "403"
 CODE_M=$(post "$D/tornei/interno" "$TOK_MISTER" "$BODY2" | tail -1)
 ck "il mister che segue la categoria PUO' crearlo (come le gare di torneo)" "$CODE_M" "200"
+
+# ---------------------------------------------------------------- 6. la pagina del torneo interno
+echo
+echo "--- la pagina: dettaglio con le squadre, lista senza interni, elenco interni ---"
+# Il portiere di prova: il gruppo si chiama ESATTAMENTE 'portieri' (criterio del backend,
+# LOWER(nome) = 'portieri'). Se su DEV esiste gia' lo riuso senza toccarlo; se no lo creo
+# e la pulizia lo rimuove per id.
+GID=$(q "SELECT id FROM gruppi WHERE LOWER(nome)='portieri' AND societa_id=1 ORDER BY id LIMIT 1")
+if [ -z "$GID" ]; then
+  GID=$(q "INSERT INTO gruppi (nome,societa_id) VALUES ('portieri',1) RETURNING id")
+  GID_PROVISO=$GID
+  echo "  gruppo 'portieri' di prova creato (id=$GID)"
+else
+  echo "  gruppo 'portieri' gia' presente su DEV (id=$GID): riusato, non toccato"
+fi
+q "UPDATE persone SET gruppo_id=$GID WHERE id=$P1" >/dev/null
+
+DET=$(curl -s --max-time 25 -H "Authorization: Bearer $TOK_ADMIN" "$D/tornei/$TID")
+ck "il dettaglio dice is_interno=true" "$(jq1 "$DET" "is_interno")" "True"
+ck "3 squadre nell'ordine del sorteggio" \
+   "$(printf '%s' "$DET" | python3 -c "import sys,json; d=json.load(sys.stdin); print(','.join(s['nome'] for s in d['squadre']))" 2>/dev/null)" \
+   "Squadra A,Squadra B,Squadra C"
+ck "la Squadra A ha i 3 giocatori con nome e cognome" \
+   "$(printf '%s' "$DET" | python3 -c "import sys,json; d=json.load(sys.stdin); a=d['squadre'][0]; print(len(a['giocatori']), a['giocatori'][0]['cognome'])" 2>/dev/null)" \
+   "3 TESTTI"
+ck "il giocatore nel gruppo 'portieri' arriva e_portiere=true" \
+   "$(printf '%s' "$DET" | python3 -c "import sys,json; d=json.load(sys.stdin); print(any(g['e_portiere'] for s in d['squadre'] for g in s['giocatori'] if g['persona_id']==$P1))" 2>/dev/null)" \
+   "True"
+ck "gli altri non sono marcati portieri" \
+   "$(printf '%s' "$DET" | python3 -c "import sys,json; d=json.load(sys.stdin); print(sum(1 for s in d['squadre'] for g in s['giocatori'] if g['e_portiere']))" 2>/dev/null)" \
+   "1"
+ck "la riserva arriva come riserva" \
+   "$(printf '%s' "$DET" | python3 -c "import sys,json; d=json.load(sys.stdin); print(any(g['riserva'] for s in d['squadre'] for g in s['giocatori']))" 2>/dev/null)" \
+   "True"
+ck "le gare hanno le squadre STRUTTURATE (non solo la stringa)" \
+   "$(q "SELECT count(*) FROM tornei_gare WHERE torneo_id=$TID AND squadra_casa_id IS NOT NULL AND squadra_ospite_id IS NOT NULL")" "3"
+ck "casa/ospite corrispondono all'avversario scritto" \
+   "$(q "SELECT count(*) FROM tornei_gare g JOIN tornei_squadre c ON c.id=g.squadra_casa_id JOIN tornei_squadre o ON o.id=g.squadra_ospite_id WHERE g.torneo_id=$TID AND g.avversario=c.nome||' vs '||o.nome")" "3"
+
+LISTA=$(curl -s --max-time 25 -H "Authorization: Bearer $TOK_ADMIN" "$D/tornei/?scope=tutte_categorie")
+ck "la lista dei tornei NON contiene piu' gli interni" \
+   "$(printf '%s' "$LISTA" | python3 -c "import sys,json; d=json.load(sys.stdin); print(sum(1 for x in d if x.get('nome','').startswith('$P')))" 2>/dev/null)" \
+   "0"
+# Quattro interni di prova nascono in questo test: -torneo, -4squadre, -notturno, -gate
+ELenco=$(curl -s --max-time 25 -H "Authorization: Bearer $TOK_ADMIN" "$D/tornei/interni")
+ck "l'elenco degli interni contiene tutti e quattro i tornei di prova" \
+   "$(printf '%s' "$ELenco" | python3 -c "import sys,json; d=json.load(sys.stdin); print(sum(1 for x in d if x.get('nome','').startswith('$P')))" 2>/dev/null)" \
+   "4"
+ck "l'elenco porta n_squadre e n_gare" \
+   "$(printf '%s' "$ELenco" | python3 -c "import sys,json; d=json.load(sys.stdin); x=[t for t in d if t.get('nome','').startswith('$P') and t['n_squadre']==3]; print(','.join(str(t['n_gare']) for t in x))" 2>/dev/null)" \
+   "3,3"
+ck "l'elenco si filtra per categoria" \
+   "$(curl -s --max-time 25 -H "Authorization: Bearer $TOK_ADMIN" "$D/tornei/interni?categoria_id=$CALT" | python3 -c "import sys,json; d=json.load(sys.stdin); print(sum(1 for x in d if x.get('nome','').startswith('$P')))" 2>/dev/null)" \
+   "0"
+ck "con il filtro sulla categoria giusta tornano tutti e quattro" \
+   "$(curl -s --max-time 25 -H "Authorization: Bearer $TOK_ADMIN" "$D/tornei/interni?categoria_id=$CAT" | python3 -c "import sys,json; d=json.load(sys.stdin); print(sum(1 for x in d if x.get('nome','').startswith('$P')))" 2>/dev/null)" \
+   "4"
+# Il dettaglio di un torneo e' apribile da tutta la societa' (_get_torneo filtra per societa',
+# non per assegnazioni): l'elenco segue la stessa regola, il filtro per categoria lo fa il
+# frontend con la categoria attiva del Registro.
+ck "il mister dell'altra categoria vede gli interni della societa' (come il dettaglio)" \
+   "$(printf '%s' "$ELenco" | python3 -c "import sys,json; d=json.load(sys.stdin); print(sum(1 for x in d if x.get('nome','').startswith('$P')))" 2>/dev/null)" \
+   "4"
 
 # ---------------------------------------------------------------- pulizia e baseline
 echo

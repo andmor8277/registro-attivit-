@@ -502,6 +502,15 @@ def lista_tornei(
     if sid:
         query = query.filter(Torneo.societa_id == sid)
 
+    # Gli interni NON compaiono qui: la pagina Tornei e' la pagina dei tornei esterni
+    # (iscrizioni, liste, sezioni per categoria) e un interno li' e' un ospite che non capisce
+    # le regole della casa — squadre e giocatori estratti non hanno niente da vedere in una
+    # card fatta per le categorie. Si raggiungono da GET /tornei/interni (l'elenco del
+    # Registro) e dalla pagina dedicata.
+    query = query.filter(text(
+        "NOT EXISTS (SELECT 1 FROM tornei_squadre ts WHERE ts.torneo_id = tornei.id)"
+    ))
+
     # --- il filtro per le categorie di chi chiede ---
     scope_norm = (scope or "mie_categorie").strip().lower()
     if scope_norm not in ("mie_categorie", "tutte_categorie"):
@@ -690,6 +699,10 @@ def crea_torneo_interno(data: TorneoInternoIn, request: Request = None,
                                                   for g in s.giocatori]})
 
         # Il calendario: andata, ogni coppia una volta, orari scaglionati dalla prima gara
+        # Le squadre finiscono anche STRUTTURATE sulla gara (squadra_casa_id/squadra_ospite_id),
+        # non solo dentro la stringa avversario: e' quello che permette risultato e classifica
+        # senza spezzare "Squadra A vs Squadra B" a ogni lettura.
+        id_per_nome = {s["nome"]: s["id"] for s in squadre_salvate}
         gare_salvate = []
         numero = 0
         ora = data.ora_inizio
@@ -701,6 +714,8 @@ def crea_torneo_interno(data: TorneoInternoIn, request: Request = None,
                     categoria_id=data.categoria_id,
                     numero=numero,
                     avversario=f"{casa} vs {ospite}",
+                    squadra_casa_id=id_per_nome.get(casa),
+                    squadra_ospite_id=id_per_nome.get(ospite),
                     data=data.data,
                     ora=ora,
                     campo=data.campo,
@@ -725,10 +740,98 @@ def crea_torneo_interno(data: TorneoInternoIn, request: Request = None,
             "squadre": squadre_salvate, "gare": gare_salvate}
 
 
+def _squadre_del_torneo(torneo_id: int, db: Session) -> List[dict]:
+    """Le squadre di un torneo interno con i loro giocatori, nell'ordine del sorteggio.
+
+    e_portiere segue lo stesso criterio del read-through dei portieri del registro
+    (registro.py): il gruppo che si chiama ESATTAMENTE 'portieri' (LOWER). Il frontend del
+    modal usa un includes('portier') piu' largo, ma qui il dato e' quello che decide chi
+    tiene la porta: il criterio stretto e' quello condiviso col backend.
+
+    I giocatori sono le persone assegnate alla squadra dal bilanciamento (con le riserve:
+    chi non entra in una squadra completa resta assegnato, perche' il mister sappia chi ha
+    a disposizione).
+    """
+    righe = db.execute(text("""
+        SELECT s.id, s.nome, s.ordine,
+               sg.persona_id, sg.riserva,
+               p.nome AS persona_nome, p.cognome AS persona_cognome,
+               (LOWER(COALESCE(g.nome, '')) = 'portieri') AS e_portiere
+        FROM tornei_squadre s
+        LEFT JOIN tornei_squadre_giocatori sg ON sg.squadra_id = s.id
+        LEFT JOIN persone p ON p.id = sg.persona_id
+        LEFT JOIN gruppi g ON g.id = p.gruppo_id
+        WHERE s.torneo_id = :tid
+        ORDER BY s.ordine ASC, s.id ASC, p.cognome ASC NULLS LAST, p.nome ASC NULLS LAST
+    """), {"tid": torneo_id}).fetchall()
+    squadre = []
+    for r in righe:
+        d = dict(r._mapping)
+        if not squadre or squadre[-1]["id"] != d["id"]:
+            squadre.append({"id": d["id"], "nome": d["nome"], "ordine": d["ordine"],
+                            "giocatori": []})
+        if d["persona_id"] is not None:
+            squadre[-1]["giocatori"].append({
+                "persona_id": d["persona_id"],
+                "nome": d["persona_nome"],
+                "cognome": d["persona_cognome"],
+                "riserva": bool(d["riserva"]),
+                "e_portiere": bool(d["e_portiere"]),
+            })
+    return squadre
+
+
+@router.get("/interni")
+def elenco_tornei_interni(categoria_id: Optional[int] = None, request: Request = None,
+                          db: Session = Depends(get_db),
+                          current_user: Utente = Depends(get_current_user)):
+    """Gli interni, per l'elenco del Registro (sotto il bottone «Torneo del giorno»).
+
+    Fuori dalla lista GET / di proposito: la pagina Tornei e' la pagina dei tornei
+    ESTERNI (iscrizioni, liste, sezioni per categoria) e un interno li' e' un ospite che
+    non capisce le regole della casa. Qui l'elenco e' nudo: id, nome, data, quante squadre
+    e quante gare — cio' che serve a una riga di menu, non a una card.
+    """
+    sid = get_societa_filter(current_user, None, request)
+    query = db.query(Torneo).filter(text(
+        "EXISTS (SELECT 1 FROM tornei_squadre ts WHERE ts.torneo_id = tornei.id)"
+    ))
+    if sid:
+        query = query.filter(Torneo.societa_id == sid)
+    if categoria_id:
+        query = query.filter(text(
+            "EXISTS (SELECT 1 FROM tornei_categorie tc WHERE tc.torneo_id = tornei.id "
+            "AND tc.categoria_id = :cid)"
+        ).bindparams(cid=categoria_id))
+    risultati = []
+    for t in query.order_by(Torneo.data_inizio.desc().nullslast(), Torneo.id.desc()).all():
+        n_squadre = db.execute(text(
+            "SELECT count(*) FROM tornei_squadre WHERE torneo_id = :tid"
+        ), {"tid": t.id}).scalar() or 0
+        n_gare = db.execute(text(
+            "SELECT count(*) FROM tornei_gare WHERE torneo_id = :tid"
+        ), {"tid": t.id}).scalar() or 0
+        risultati.append({
+            "id": t.id,
+            "nome": t.nome,
+            "categoria_id": t.categoria_id,
+            "data_inizio": t.data_inizio.isoformat() if t.data_inizio else None,
+            "n_squadre": n_squadre,
+            "n_gare": n_gare,
+        })
+    return risultati
+
+
 @router.get("/{torneo_id}")
 def dettaglio_torneo(torneo_id: int, db: Session = Depends(get_db),
                      current_user: Utente = Depends(get_current_user)):
     torneo = _get_torneo(torneo_id, current_user, db)
+    # is_interno: ha squadre proprie (tornei_squadre) e non categorie iscritte che si sfidano.
+    # La pagina lo usa per mandare chi apre un interno alla pagina dedicata invece di
+    # dipingerlo con l'interfaccia dei tornei esterni.
+    is_interno = bool(db.execute(text(
+        "SELECT 1 FROM tornei_squadre WHERE torneo_id = :tid LIMIT 1"
+    ), {"tid": torneo_id}).first())
     return {
         "id": torneo.id,
         "nome": torneo.nome,
@@ -744,6 +847,8 @@ def dettaglio_torneo(torneo_id: int, db: Session = Depends(get_db),
         "gare": _serie_gare(torneo_id, db),
         "liste": _liste_collegate(torneo_id, db),
         "lista": _lista_collegata(torneo_id, db, torneo.categoria_id),
+        "is_interno": is_interno,
+        "squadre": _squadre_del_torneo(torneo_id, db) if is_interno else [],
     }
 
 
