@@ -68,6 +68,37 @@ class SquadraInternoIn(BaseModel):
     giocatori: List[GiocatoreSquadraIn] = []
 
 
+class SquadraUpdateIn(BaseModel):
+    """Una squadra RISCRITTA: nome e lista giocatori completa.
+
+    Sostituzione intera e non patch perche' la composizione la vede e la tocca tutta di fila
+    il mister (spostare un giocatore e' trascinarlo da una card all'altra): mandare lo stato
+    finale e' piu' semplice da ragionare sia per lui che per il server, e idempotente.
+    """
+    id: int
+    nome: str
+    giocatori: List[GiocatoreSquadraIn] = []
+
+
+class SquadreUpdateIn(BaseModel):
+    """Tutte le squadre del torneo, riscritte insieme.
+
+    Una richiesta sola e non una per squadra perche' lo spostamento di un giocatore tocca DUE
+    squadre (quella che lo perde e quella che lo riceve): con due richieste separate l'invariante
+    "una persona, una squadra" sarebbe vera solo fra le due, e l'ordine di invio diventerebbe un
+    requisito invisibile del frontend. Qui la validazione gira sullo stato FINALE, in una
+    transazione: o tutto, o niente.
+    """
+    squadre: List[SquadraUpdateIn]
+
+
+class RisultatoIn(BaseModel):
+    """Il risultato di una gara interna. Entrambi i gol o nessuno: una gara con un gol solo
+    e' un errore di battitura, non un stato."""
+    gol_casa: Optional[int] = None
+    gol_ospite: Optional[int] = None
+
+
 class TorneoInternoIn(BaseModel):
     """Il torneo interno generato dalle presenze del giorno: squadre gia' composte (il bilanciamento
     con le valutazioni e' roba del frontend, che ha gia' persone e schede a schermo) e il calendario
@@ -684,7 +715,6 @@ def crea_torneo_interno(data: TorneoInternoIn, request: Request = None,
 
         db.add(TorneoCategoria(torneo_id=torneo.id, categoria_id=data.categoria_id))
         db.flush()
-        lista_id = _crea_lista_del_torneo(torneo, _dati_categoria(cat), db)
 
         squadre_salvate = []
         for ordine, s in enumerate(data.squadre):
@@ -736,7 +766,7 @@ def crea_torneo_interno(data: TorneoInternoIn, request: Request = None,
         db.rollback()
         raise HTTPException(status_code=400, detail=f"Creazione del torneo interno fallita: {e}")
 
-    return {"id": torneo.id, "nome": torneo.nome, "lista_id": lista_id,
+    return {"id": torneo.id, "nome": torneo.nome,
             "squadre": squadre_salvate, "gare": gare_salvate}
 
 
@@ -779,6 +809,55 @@ def _squadre_del_torneo(torneo_id: int, db: Session) -> List[dict]:
                 "e_portiere": bool(d["e_portiere"]),
             })
     return squadre
+
+
+def _classifica_interna(torneo_id: int, db: Session) -> List[dict]:
+    """La classifica del torneo interno: 3 punti alla vittoria, 1 al pareggio, 0 alla sconfitta.
+
+    Contano solo le gare con risultato (entrambi i gol valorizzati): una gara senza risultato
+    non e' "persa 0-0", e' una gara da giocare. Le squadre senza gare giocate compaiono con
+    zeri, perche' la classifica e' anche l'elenco delle squadre in gara.
+
+    L'ordine e' quello del calcio: punti, differenza reti, gol fatti, nome. A parita' di tutto
+    il nome decide perche' due squadre con lo stesso identico percorso sono un caso da
+    pareggio tecnico, non da sorteggio.
+    """
+    squadre = _squadre_del_torneo(torneo_id, db)
+    righe = db.execute(text("""
+        SELECT squadra_casa_id, squadra_ospite_id, gol_casa, gol_ospite
+        FROM tornei_gare
+        WHERE torneo_id = :tid AND gol_casa IS NOT NULL AND gol_ospite IS NOT NULL
+    """), {"tid": torneo_id}).fetchall()
+    tab = {s["id"]: {"squadra_id": s["id"], "nome": s["nome"], "punti": 0, "gare": 0,
+                     "vittorie": 0, "pareggi": 0, "sconfitte": 0,
+                     "gol_fatti": 0, "gol_subiti": 0} for s in squadre}
+    for casa_id, ospite_id, gc, go in righe:
+        casa, ospite = tab.get(casa_id), tab.get(ospite_id)
+        if not casa or not ospite:
+            continue  # squadra rimossa dal torneo: la gara resta, la classifica no
+        casa["gare"] += 1
+        ospite["gare"] += 1
+        casa["gol_fatti"] += gc
+        casa["gol_subiti"] += go
+        ospite["gol_fatti"] += go
+        ospite["gol_subiti"] += gc
+        if gc > go:
+            casa["punti"] += 3
+            casa["vittorie"] += 1
+            ospite["sconfitte"] += 1
+        elif gc < go:
+            ospite["punti"] += 3
+            ospite["vittorie"] += 1
+            casa["sconfitte"] += 1
+        else:
+            casa["punti"] += 1
+            ospite["punti"] += 1
+            casa["pareggi"] += 1
+            ospite["pareggi"] += 1
+    for r in tab.values():
+        r["differenza"] = r["gol_fatti"] - r["gol_subiti"]
+    return sorted(tab.values(),
+                  key=lambda r: (-r["punti"], -r["differenza"], -r["gol_fatti"], r["nome"]))
 
 
 @router.get("/interni")
@@ -849,7 +928,124 @@ def dettaglio_torneo(torneo_id: int, db: Session = Depends(get_db),
         "lista": _lista_collegata(torneo_id, db, torneo.categoria_id),
         "is_interno": is_interno,
         "squadre": _squadre_del_torneo(torneo_id, db) if is_interno else [],
+        "classifica": _classifica_interna(torneo_id, db) if is_interno else [],
     }
+
+
+@router.put("/{torneo_id}/squadre")
+def modifica_squadre_interne(torneo_id: int, data: SquadreUpdateIn,
+                             db: Session = Depends(get_db),
+                             current_user: Utente = Depends(get_current_user)):
+    """Riscrive TUTTE le squadre interne del torneo: nomi e giocatori, come stato finale.
+
+    Lo stesso gate della creazione: la composizione delle squadre e' la decisione del mister
+    (o dell'amministratore), non di chi vede il torneo. Il nome delle squadre finisce DENTRO
+    le gare (avversario e' una stringa): a riscrittura fatta le gare vengono ricalcolate dalla
+    coppia di squadre strutturate, cosi' la stringa non puo' restare vecchia.
+    """
+    torneo = _get_torneo(torneo_id, current_user, db)
+    _gate_torneo_interno(torneo.categoria_id, current_user, db)
+    esistenti = {s.id: s for s in db.query(TorneoSquadra).filter(
+        TorneoSquadra.torneo_id == torneo_id).all()}
+    if not esistenti:
+        raise HTTPException(status_code=400, detail="Questo torneo non ha squadre interne")
+    if len(data.squadre) != len(esistenti):
+        raise HTTPException(status_code=400, detail=(
+            f"La richiesta deve includere tutte le {len(esistenti)} squadre del torneo "
+            f"(arrivano {len(data.squadre)}): e' una riscrittura, non una modifica a pezzi"))
+    per_id = {}
+    for s in data.squadre:
+        if s.id not in esistenti:
+            raise HTTPException(status_code=400, detail=f"La squadra {s.id} non e' di questo torneo")
+        if s.id in per_id:
+            raise HTTPException(status_code=400, detail=f"La squadra {s.id} e' due volte nella richiesta")
+        per_id[s.id] = s
+
+    # I nomi: tutti, e tutti diversi (case-insensitive, come alla creazione)
+    nomi = {}
+    for s in data.squadre:
+        n = (s.nome or "").strip()
+        if not n:
+            raise HTTPException(status_code=400, detail="Ogni squadra ha bisogno di un nome")
+        if any(n.lower() == g.lower() for g in nomi.values()):
+            raise HTTPException(status_code=400, detail=f"Due squadre si chiamano uguali: \"{n}\"")
+        nomi[s.id] = n
+
+    # I giocatori: una volta sola in TUTTO il torneo, e tutti della categoria — le stesse
+    # regole della creazione, perche' il PDF consegnato non sa distinguere una correzione
+    # da un errore
+    visti = {}
+    for s in data.squadre:
+        for g in s.giocatori:
+            if g.persona_id in visti:
+                raise HTTPException(status_code=400, detail=(
+                    f"La persona {g.persona_id} e' in due squadre (\"{visti[g.persona_id]}\" e "
+                    f"\"{nomi[s.id]}\"): un giocatore gioca per una squadra sola"))
+            visti[g.persona_id] = nomi[s.id]
+    if visti:
+        presenti = {p.id: p for p in db.query(Persona).filter(Persona.id.in_(list(visti))).all()}
+        for pid, nome_squadra in visti.items():
+            p = presenti.get(pid)
+            if not p:
+                raise HTTPException(status_code=400, detail=f"Persona {pid} non trovata")
+            if p.categoria_id != torneo.categoria_id:
+                raise HTTPException(status_code=400, detail=(
+                    f"{p.cognome} {p.nome} non e' della categoria del torneo"))
+
+    nomi_cambiati = False
+    for sid, s in per_id.items():
+        squadra = esistenti[sid]
+        if squadra.nome != nomi[sid]:
+            squadra.nome = nomi[sid]
+            nomi_cambiati = True
+    db.query(TorneoSquadraGiocatore).filter(
+        TorneoSquadraGiocatore.squadra_id.in_(list(esistenti))).delete(
+        synchronize_session=False)
+    for s in data.squadre:
+        for g in s.giocatori:
+            db.add(TorneoSquadraGiocatore(squadra_id=s.id, persona_id=g.persona_id,
+                                          riserva=1 if g.riserva else 0))
+    # L'avversario delle gare e' una stringa costruita dalla coppia di squadre: ricalcolata
+    # dalle colonne strutturate non puo' restare indietro al nome vecchio. Il flush prima
+    # perche' l'UPDATE SQL legge le righe COME SONO NEL DB: senza, vedrebbe i nomi vecchi.
+    db.flush()
+    if nomi_cambiati:
+        db.execute(text("""
+            UPDATE tornei_gare g
+            SET avversario = c.nome || ' vs ' || o.nome
+            FROM tornei_squadre c, tornei_squadre o
+            WHERE g.torneo_id = :tid AND g.squadra_casa_id = c.id AND g.squadra_ospite_id = o.id
+        """), {"tid": torneo_id})
+    db.commit()
+    return {"ok": True}
+
+
+@router.put("/{torneo_id}/gare/{gara_id}/risultato")
+def risultato_gara_interna(torneo_id: int, gara_id: int, data: RisultatoIn,
+                           db: Session = Depends(get_db),
+                           current_user: Utente = Depends(get_current_user)):
+    """Il risultato di una gara interna: entrambi i gol, o nessuno (per cancellarlo).
+
+    Solo le gare con le squadre strutturate hanno un risultato: in un torneo esterno
+    l'avversario e' una squadra fuori casa e il risultato arriva dal foglio gara, non da qui.
+    """
+    torneo = _get_torneo(torneo_id, current_user, db)
+    _gate_torneo_interno(torneo.categoria_id, current_user, db)
+    gara = db.query(TorneoGara).filter(TorneoGara.id == gara_id,
+                                       TorneoGara.torneo_id == torneo_id).first()
+    if not gara:
+        raise HTTPException(status_code=404, detail="Gara non trovata in questo torneo")
+    if gara.squadra_casa_id is None or gara.squadra_ospite_id is None:
+        raise HTTPException(status_code=400, detail=(
+            "Solo le gare dei tornei interni hanno un risultato qui"))
+    gc, go = data.gol_casa, data.gol_ospite
+    if (gc is None) != (go is None):
+        raise HTTPException(status_code=400, detail="Servono entrambi i gol, o nessuno")
+    if gc is not None and (gc < 0 or go < 0):
+        raise HTTPException(status_code=400, detail="I gol non possono essere negativi")
+    gara.gol_casa, gara.gol_ospite = gc, go
+    db.commit()
+    return {"ok": True, "gara_id": gara_id, "gol_casa": gc, "gol_ospite": go}
 
 
 @router.post("/")

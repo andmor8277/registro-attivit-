@@ -39,6 +39,8 @@ cod() { curl -s -o /dev/null -w '%{http_code}' --max-time 25 "$@"; }
 # Il corpo di una POST JSON, con codice: serve per le 400 (il detail dice QUALI regola ha preso)
 post() { curl -s -w '\n%{http_code}' --max-time 25 -X POST "$1" -H "Authorization: Bearer $2" \
               -H "Content-Type: application/json" -d "$3"; }
+put() { curl -s -w '\n%{http_code}' --max-time 25 -X PUT "$1" -H "Authorization: Bearer $2" \
+             -H "Content-Type: application/json" -d "$3"; }
 jq1() { printf '%s' "$1" | python3 -c "import sys,json
 try: d=json.load(sys.stdin)
 except Exception: print(''); raise SystemExit
@@ -151,8 +153,8 @@ ck "data_inizio = data_fine = il giorno del torneo" \
    "$(q "SELECT data_inizio::text||' '||data_fine::text FROM tornei WHERE id=$TID")" "$DATA_T $DATA_T"
 ck "l'iscrizione alla categoria c'e' (tornei_categorie)" \
    "$(q "SELECT count(*) FROM tornei_categorie WHERE torneo_id=$TID AND categoria_id=$CAT")" "1"
-ck "il foglio giocatori nasce col torneo (come per gli altri tornei)" \
-   "$(q "SELECT count(*) FROM liste_torneo WHERE torneo_id=$TID")" "1"
+ck "l'interno NON crea il foglio Liste (le squadre sono gia' i gruppi, il foglio era per l'organizzatore esterno)" \
+   "$(q "SELECT count(*) FROM liste_torneo WHERE torneo_id=$TID")" "0"
 ck "tre squadre con ordine 0,1,2" \
    "$(q "SELECT string_agg(ordine::text, ',' ORDER BY ordine) FROM tornei_squadre WHERE torneo_id=$TID")" "0,1,2"
 ck "otto righe in tornei_squadre_giocatori" \
@@ -314,6 +316,73 @@ ck "con il filtro sulla categoria giusta tornano tutti e quattro" \
 ck "il mister dell'altra categoria vede gli interni della societa' (come il dettaglio)" \
    "$(printf '%s' "$ELenco" | python3 -c "import sys,json; d=json.load(sys.stdin); print(sum(1 for x in d if x.get('nome','').startswith('$P')))" 2>/dev/null)" \
    "4"
+
+# ---------------------------------------------------------------- 7. la pagina scrive
+echo
+echo "--- la pagina scrive: riscrittura collettiva delle squadre, risultato, classifica ---"
+# Le gare del torneo di 3 squadre: 1 = B vs C, 2 = C vs A, 3 = A vs B (metodo del cerchio)
+GARA1=$(q "SELECT id FROM tornei_gare WHERE torneo_id=$TID AND numero=1")
+GARA2=$(q "SELECT id FROM tornei_gare WHERE torneo_id=$TID AND numero=2")
+GARA3=$(q "SELECT id FROM tornei_gare WHERE torneo_id=$TID AND numero=3")
+SIDA=$(q "SELECT id FROM tornei_squadre WHERE torneo_id=$TID AND nome='Squadra A'")
+SIDB=$(q "SELECT id FROM tornei_squadre WHERE torneo_id=$TID AND nome='Squadra B'")
+SIDC=$(q "SELECT id FROM tornei_squadre WHERE torneo_id=$TID AND nome='Squadra C'")
+
+# Una richiesta sola: rinomina A E sposta P3 in B. Lo spostamento tocca due squadre, quindi
+# la riscrittura e' collettiva e la validazione gira sullo stato finale
+BODYALL="{\"squadre\":[
+  {\"id\":$SIDA,\"nome\":\"Rossi XI\",\"giocatori\":[{\"persona_id\":$P1},{\"persona_id\":$P2}]},
+  {\"id\":$SIDB,\"nome\":\"Squadra B\",\"giocatori\":[{\"persona_id\":$P4},{\"persona_id\":$P5},{\"persona_id\":$P6},{\"persona_id\":$P3}]},
+  {\"id\":$SIDC,\"nome\":\"Squadra C\",\"giocatori\":[{\"persona_id\":$P7},{\"persona_id\":$P8,\"riserva\":true}]}]}"
+ck "la riscrittura collettiva risponde 200" \
+   "$(put "$D/tornei/$TID/squadre" "$TOK_ADMIN" "$BODYALL" | tail -1)" "200"
+ck "l'avversario nelle gare segue il nome nuovo (casa)" \
+   "$(q "SELECT count(*) FROM tornei_gare WHERE torneo_id=$TID AND avversario='Rossi XI vs Squadra B'")" "1"
+ck "l'avversario nelle gare segue il nome nuovo (ospite)" \
+   "$(q "SELECT count(*) FROM tornei_gare WHERE torneo_id=$TID AND avversario='Squadra C vs Rossi XI'")" "1"
+ck "la squadra rinominata ora ha 2 giocatori" \
+   "$(q "SELECT count(*) FROM tornei_squadre_giocatori g JOIN tornei_squadre s ON s.id=g.squadra_id WHERE s.torneo_id=$TID AND s.nome='Rossi XI'")" "2"
+ck "la squadra che l'ha ricevuto ne ha 4" \
+   "$(q "SELECT count(*) FROM tornei_squadre_giocatori g JOIN tornei_squadre s ON s.id=g.squadra_id WHERE s.torneo_id=$TID AND s.nome='Squadra B'")" "4"
+
+ck "la stessa persona in due squadre (nello stato finale) -> 400" \
+   "$(cod -X PUT "$D/tornei/$TID/squadre" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d "{\"squadre\":[{\"id\":$SIDA,\"nome\":\"Rossi XI\",\"giocatori\":[{\"persona_id\":$P1},{\"persona_id\":$P2},{\"persona_id\":$P3}]},{\"id\":$SIDB,\"nome\":\"Squadra B\",\"giocatori\":[{\"persona_id\":$P4},{\"persona_id\":$P5},{\"persona_id\":$P6},{\"persona_id\":$P3}]},{\"id\":$SIDC,\"nome\":\"Squadra C\",\"giocatori\":[]}]}")" "400"
+ck "un giocatore di un'altra categoria -> 400" \
+   "$(cod -X PUT "$D/tornei/$TID/squadre" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d "{\"squadre\":[{\"id\":$SIDA,\"nome\":\"Rossi XI\",\"giocatori\":[{\"persona_id\":$P1},{\"persona_id\":$P2},{\"persona_id\":$PALT}]},{\"id\":$SIDB,\"nome\":\"Squadra B\",\"giocatori\":[]},{\"id\":$SIDC,\"nome\":\"Squadra C\",\"giocatori\":[]}]}")" "400"
+ck "nome omonimo -> 400" \
+   "$(cod -X PUT "$D/tornei/$TID/squadre" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d "{\"squadre\":[{\"id\":$SIDA,\"nome\":\"Squadra B\",\"giocatori\":[]},{\"id\":$SIDB,\"nome\":\"Squadra B\",\"giocatori\":[]},{\"id\":$SIDC,\"nome\":\"Squadra C\",\"giocatori\":[]}]}")" "400"
+ck "nome vuoto -> 400" \
+   "$(cod -X PUT "$D/tornei/$TID/squadre" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d "{\"squadre\":[{\"id\":$SIDA,\"nome\":\"   \",\"giocatori\":[]},{\"id\":$SIDB,\"nome\":\"Squadra B\",\"giocatori\":[]},{\"id\":$SIDC,\"nome\":\"Squadra C\",\"giocatori\":[]}]}")" "400"
+ck "una squadra mancante dalla richiesta -> 400 (riscrittura, non modifica a pezzi)" \
+   "$(cod -X PUT "$D/tornei/$TID/squadre" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d "{\"squadre\":[{\"id\":$SIDA,\"nome\":\"Rossi XI\",\"giocatori\":[]},{\"id\":$SIDB,\"nome\":\"Squadra B\",\"giocatori\":[]}]}")" "400"
+ck "il dirigente non riscrive le squadre (stesso gate della creazione)" \
+   "$(cod -X PUT "$D/tornei/$TID/squadre" -H "Authorization: Bearer $TOK_DIR" -H "Content-Type: application/json" -d "$BODYALL")" "403"
+
+ck "il risultato risponde 200" "$(put "$D/tornei/$TID/gare/$GARA3/risultato" "$TOK_ADMIN" '{"gol_casa":3,"gol_ospite":1}' | tail -1)" "200"
+DET7=$(curl -s --max-time 25 -H "Authorization: Bearer $TOK_ADMIN" "$D/tornei/$TID")
+ck "la vittoria vale 3 punti" \
+   "$(printf '%s' "$DET7" | python3 -c "import sys,json; d=json.load(sys.stdin); print({r['nome']:r['punti'] for r in d['classifica']}.get('Rossi XI'))" 2>/dev/null)" "3"
+ck "la sconfitta vale 0" \
+   "$(printf '%s' "$DET7" | python3 -c "import sys,json; d=json.load(sys.stdin); print({r['nome']:r['punti'] for r in d['classifica']}.get('Squadra B'))" 2>/dev/null)" "0"
+ck "il pareggio vale 1 punto" \
+   "$(put "$D/tornei/$TID/gare/$GARA2/risultato" "$TOK_ADMIN" '{"gol_casa":2,"gol_ospite":2}' >/dev/null; curl -s --max-time 25 -H "Authorization: Bearer $TOK_ADMIN" "$D/tornei/$TID" | python3 -c "import sys,json; d=json.load(sys.stdin); print({r['nome']:r['punti'] for r in d['classifica']}.get('Squadra C'))" 2>/dev/null)" "1"
+ck "la classifica ordina per punti e conta le gare giocate" \
+   "$(curl -s --max-time 25 -H "Authorization: Bearer $TOK_ADMIN" "$D/tornei/$TID" | python3 -c "import sys,json; d=json.load(sys.stdin); print(','.join(f\"{r['nome']}:{r['punti']}({r['gare']})\" for r in d['classifica']))" 2>/dev/null)" \
+   "Rossi XI:4(2),Squadra C:1(1),Squadra B:0(1)"
+ck "un gol solo -> 400" \
+   "$(cod -X PUT "$D/tornei/$TID/gare/$GARA1/risultato" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d '{"gol_casa":2}')" "400"
+ck "gol negativo -> 400" \
+   "$(cod -X PUT "$D/tornei/$TID/gare/$GARA1/risultato" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d '{"gol_casa":-1,"gol_ospite":0}')" "400"
+CASA1=$(q "SELECT squadra_casa_id FROM tornei_gare WHERE id=$GARA1")
+q "UPDATE tornei_gare SET squadra_casa_id=NULL WHERE id=$GARA1" >/dev/null
+ck "una gara senza squadre strutturate non ha risultato qui -> 400" \
+   "$(cod -X PUT "$D/tornei/$TID/gare/$GARA1/risultato" -H "Authorization: Bearer $TOK_ADMIN" -H "Content-Type: application/json" -d '{"gol_casa":1,"gol_ospite":0}')" "400"
+q "UPDATE tornei_gare SET squadra_casa_id=$CASA1 WHERE id=$GARA1" >/dev/null
+ck "cancellare il risultato (entrambi null) -> 200" \
+   "$(put "$D/tornei/$TID/gare/$GARA3/risultato" "$TOK_ADMIN" '{"gol_casa":null,"gol_ospite":null}' | tail -1)" "200"
+ck "la gara senza risultato esce dalla classifica" \
+   "$(curl -s --max-time 25 -H "Authorization: Bearer $TOK_ADMIN" "$D/tornei/$TID" | python3 -c "import sys,json; d=json.load(sys.stdin); print(','.join(f\"{r['nome']}:{r['punti']}({r['gare']})\" for r in d['classifica']))" 2>/dev/null)" \
+   "Rossi XI:1(1),Squadra C:1(1),Squadra B:0(0)"
 
 # ---------------------------------------------------------------- pulizia e baseline
 echo
