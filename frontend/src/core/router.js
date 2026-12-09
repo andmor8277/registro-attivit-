@@ -82,6 +82,11 @@ export const router = createRouter({
     // requiresAuth senza roles: come /convocazioni/:id, la visibilita' la da' la card in Scelta.vue
     // e il filtro di societa' lo fa il backend.
     { path: '/tornei/:id', component: () => import('../features/partite/Tornei.vue'), name: 'tornei-categoria', meta: { requiresAuth: true } },
+    // Il torneo interno ha una pagina sua: squadre estratte, risultati e classifica non hanno
+    // niente a che vedere con l'interfaccia dei tornei esterni (iscrizioni, liste, sezioni).
+    // Il backend distingue un interno con is_interno; qui entra chi arriva dal banner del
+    // Registro o dalla striscia degli interni recenti.
+    { path: '/torneo-interno/:id', component: () => import('../features/partite/TorneoInterno.vue'), name: 'torneo-interno', meta: { requiresAuth: true } },
     { path: '/allenamenti/:id', component: () => import('../features/allenamenti/Allenamenti.vue'), name: 'allenamenti', meta: { requiresAuth: true } },
     { path: '/scheda-allenamento/:id', component: () => import('../features/allenamenti/SchedaAllenamento.vue'), name: 'scheda-allenamento', meta: { requiresAuth: true } },
     { path: '/admin', component: () => import('../features/admin/Admin.vue'), name: 'admin', meta: { requiresAuth: true, roles: RUOLI.superAdmin } },

@@ -145,3 +145,15 @@ export const rimuoviCategoriaTorneo = (id, categoriaId) => api.delete(`/tornei/$
 // Il torneo interno generato dalle presenze del giorno: squadre gia' composte, il calendario
 // andata lo genera il backend (regola del gioco, non opinione dell'interfaccia)
 export const creaTorneoInterno = (data) => api.post('/tornei/interno', data)
+// Gli interni non stanno nella lista dei tornei (quella e' dei tornei esterni): hanno un
+// elenco loro, che il Registro usa per la striscia degli interni recenti della categoria
+export const getTorneiInterni = (categoriaId) => {
+  const qs = categoriaId ? `?categoria_id=${categoriaId}` : ''
+  return api.get(`/tornei/interni${qs}`)
+}
+// La riscrittura e' COLLETTIVA (tutte le squadre insieme): lo spostamento di un giocatore
+// tocca due squadre, e la validazione "una persona, una squadra" gira sullo stato finale
+export const salvaSquadreInterne = (id, squadre) => api.put(`/tornei/${id}/squadre`, { squadre })
+// Il risultato: entrambi i gol, o entrambi null per cancellarlo (la coppia e' lo stato)
+export const salvaRisultatoGara = (id, garaId, golCasa, golOspite) =>
+  api.put(`/tornei/${id}/gare/${garaId}/risultato`, { gol_casa: golCasa, gol_ospite: golOspite })

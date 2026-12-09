@@ -342,6 +342,7 @@ def _serie_gare(torneo_id: int, db: Session) -> List[dict]:
     righe = db.execute(text("""
         SELECT g.id, g.categoria_id, g.numero, g.avversario, g.data, g.ora,
                g.ora_appuntamento, g.campo, g.indirizzo, g.note,
+               g.squadra_casa_id, g.squadra_ospite_id, g.gol_casa, g.gol_ospite,
                c.nome AS categoria_nome, c.anno AS categoria_anno
         FROM tornei_gare g
         LEFT JOIN categorie c ON c.id = g.categoria_id

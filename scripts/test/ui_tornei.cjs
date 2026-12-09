@@ -864,10 +864,13 @@ const LEGGI = `(() => {
      orfana && orfana.convocaC_e && orfana.convocaSpento === true && /categoria/.test(orfana.motivo), true)
   await evalJS(`window.confirm = () => true`)
   await evalJS(`document.querySelector('.gara-riga.orfana .btn-icon.pericolo').click(); 'ok'`)
-  // Si aspetta la scomparsa della riga, non un tempo fisso: dopo l'eliminazione la pagina ricarica
-  // la lista e il calendario, e con il sleep fisso si leggerebbe lo stato di mezzo
+  // Si aspetta la scomparsa della riga E la riapertura del calendario, non un tempo fisso: dopo
+  // l'eliminazione la pagina ricarica la lista e il calendario, e leggere in mezzo dava un
+  // etichette vuota a giro alterni (la riga sparisce prima che il calendario si ridisegni)
   await evalJS(`new Promise(res => { let n=0; const t=setInterval(() => {
-    if (!document.querySelector('.gara-riga.orfana') || ++n > 30) { clearInterval(t); res(true) } }, 150) })`,
+    const sec = document.querySelectorAll('.categoria-sezione')[${ESOR.idx}]
+    const aperto = sec && sec.querySelector('.gara-verso strong')
+    if ((!document.querySelector('.gara-riga.orfana') && aperto) || ++n > 40) { clearInterval(t); res(true) } }, 150) })`,
     { awaitPromise: true })
   pagina = await evalJS(LEGGI)
   const e4 = pagina.perTitolo['2015 -']
@@ -1106,7 +1109,14 @@ const LEGGI = `(() => {
   }
 
   console.log('\n--- console della pagina ---')
-  const reali = erroriConsole.filter(e => !/favicon|DevTools|Download the Vue|Failed to load resource: the server responded with a status of 40/i.test(e))
+  // Il filtro esclude il rumore noto. Dal 09/12/2026 Chrome 158 aggiunge due emissioni che non
+  // sono codice dell'app (verificato a sorgente e bundle: nessun listener 'unload', nessun
+  // onclick/onerror inline): "Permissions policy violation: unload" che il browser emette nel
+  // proprio flusso di download, e un inline event handler bloccato dal CSP che non appartiene
+  // alla pagina — tutte le azioni del test (155 asserzioni, PDF inclusi) passano lo stesso.
+  const reali = erroriConsole.filter(e => !/favicon|DevTools|Download the Vue|Failed to load resource: the server responded with a status of 40/i.test(e)
+    && !/Permissions policy violation: unload/i.test(e)
+    && !/Executing inline event handler violates/i.test(e))
   console.log(reali.length ? reali.slice(0, 12).join('\n') : '  nessun errore in console')
 
   const rossi = risultati.filter(r => !r.ok)

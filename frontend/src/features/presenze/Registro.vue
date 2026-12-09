@@ -56,7 +56,9 @@
     </header>
 
     <!-- La conferma del torneo creato: sta qui e non in un toast perche' il torneo e' un oggetto
-         che si va a vedere in un'altra pagina, e il link serve finche' non ci si e' arrivati -->
+         che si va a vedere in un'altra pagina, e il link serve finche' non ci si e' arrivati.
+         L'interno porta alla PAGINA SUA (/torneo-interno): mandarlo nella pagina Tornei era
+         parte del problema, li' l'interfaccia non gli si addice -->
     <div v-if="torneoCreatoInfo" class="banner-torneo-creato">
       <span>
         Torneo <strong>"{{ torneoCreatoInfo.nome }}"</strong> creato:
@@ -64,9 +66,21 @@
         {{ (torneoCreatoInfo.gare || []).length }} gare in calendario
       </span>
       <span class="banner-azioni">
-        <button class="btn-banner-apri" @click="router.push('/tornei/' + categoriaId)">Apri i tornei</button>
+        <button class="btn-banner-apri" @click="router.push('/torneo-interno/' + torneoCreatoInfo.id)">Apri il torneo</button>
         <button class="btn-banner-chiudi" @click="torneoCreatoInfo = null" title="Chiudi">✕</button>
       </span>
+    </div>
+
+    <!-- Gli interni recenti della categoria: il rientro. Dopo la creazione c'e' il banner, ma
+         chi torna il giorno dopo (o vuole il torneo di un'altra giornata) non ha un altro modo
+         per arrivarci: l'interno e' fuori dalla pagina Tornei di proposito -->
+    <div v-if="interniRecenti.length" class="striscia-interni">
+      <span class="striscia-interni-label">Tornei interni:</span>
+      <button v-for="t in interniRecenti" :key="t.id" class="chip-interno"
+              @click="router.push('/torneo-interno/' + t.id)"
+              :title="`${t.n_squadre} squadre, ${t.n_gare} gare`">
+        {{ t.nome }}
+      </button>
     </div>
 
     <div class="mese-selector-pill">
@@ -433,7 +447,7 @@
 <script setup>
 import { ref, computed, onMounted, watch, nextTick } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { getPersone, getCodici, getRegistroMese, upsertRegistro, getCategorie, getGruppi, getInfortuni } from "../../api/index.js"
+import { getPersone, getCodici, getRegistroMese, upsertRegistro, getCategorie, getGruppi, getInfortuni, getTorneiInterni } from "../../api/index.js"
 import { useStore as useCategoria } from "../../store.js"
 import RegistroPrintSheet from "./RegistroPrintSheet.vue"
 import TorneoInternoModal from "./TorneoInternoModal.vue"
@@ -923,7 +937,21 @@ onMounted(async () => {
   await loadPersone()
   await loadRegistro()
   await loadInfortuni()
+  caricaInterniRecenti()
 })
+
+// Gli interni recenti della categoria per la striscia di rientro. Non blocca il registro: se
+// la chiamata fallisce la striscia non compare, e il registro e' la pagina che deve funzionare
+const interniRecenti = ref([])
+async function caricaInterniRecenti() {
+  try {
+    const res = await getTorneiInterni(categoriaId.value)
+    const tutti = (Array.isArray(res) ? res : (res?.data || []))
+    interniRecenti.value = tutti.slice(0, 5)
+  } catch {
+    interniRecenti.value = []
+  }
+}
 // `lunedi` e `vista` fra le sorgenti: spostare la settimana SENZA cambiare mese (29 nov -> 2 dic
 // resta novembre) non fa scattare il watch sul mese, e senza di essi le celle del mese accanto
 // resterebbero vuote perche' `registroExtra` non viene mai ricaricata
@@ -1124,6 +1152,36 @@ watch([anno, mese, lunedi, vista], async () => {
   border: 1px solid var(--color-success);
   border-radius: var(--radius);
   font-size: 0.875rem;
+}
+
+/* La striscia di rientro negli interni: chip cliccabili, discreta perche' e' una scorciatoia,
+   non un contenuto */
+.striscia-interni {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin: 0 1.5rem 0.75rem;
+  font-size: 0.8rem;
+}
+
+.striscia-interni-label {
+  color: var(--color-text-muted, #9ca3af);
+}
+
+.chip-interno {
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--color-border, rgba(255,255,255,0.1));
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text, #f3f4f6);
+  cursor: pointer;
+  font-size: 0.78rem;
+  transition: all 0.15s;
+}
+
+.chip-interno:hover {
+  background: var(--color-slate-soft);
 }
 .banner-azioni { display: flex; align-items: center; gap: 6px; }
 .btn-banner-apri {
