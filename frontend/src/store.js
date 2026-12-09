@@ -1,7 +1,15 @@
 import { ref } from 'vue'
+import { isNativeApp } from './composables/useInactivity.js'
+
+// Segnalacro di sessione del browser: dice alla guardia di rotta e al tracciante di
+// inattivita' che c'e' una sessione, perche' il JWT vero sta nel cookie httpOnly e JS non
+// puo' leggerlo. Non e' un segreto e non autentica niente da solo: la verifica vera resta
+// il 401 del server. Sull'APK il token vero sta in localStorage ('token') perche' le sue
+// chiamate sono cross-origin e il cookie SameSite=Lax non viaggerebbe.
+const CHIAVE_AUTH = 'thof_auth'
 
 const categoriaAttiva = ref(null)
-const token = ref(localStorage.getItem('token') || null)
+const token = ref(localStorage.getItem('token') || (localStorage.getItem(CHIAVE_AUTH) ? 'sessione-cookie' : null))
 const utenteAttivo = ref(null)
 const stagioneCorrente = ref(null)
 const societaAttiva = ref(null)
@@ -41,7 +49,11 @@ export function useStore() {
   }
   function setToken(t) { 
     token.value = t; 
-    localStorage.setItem('token', t)
+    if (isNativeApp()) {
+      localStorage.setItem('token', t)
+    } else {
+      localStorage.setItem(CHIAVE_AUTH, '1')
+    }
     localStorage.setItem('thof_last_activity', Date.now().toString())
   }
   function setStagioneCorrente(s) {
@@ -76,6 +88,15 @@ export function useStore() {
     }
   }
   function setListaSocieta(list) { listaSocieta.value = list }
+  function segnaUscita() {
+    // Meta' di clearToken: solo cio' che la guardia di rotta vede. Svuotare anche lo store
+    // reattivo mentre la pagina e' ancora montata fa ripartire i suoi watcher (es. Home su
+    // societaAttiva) che rilanciano i caricamenti con la sessione gia' morta: 401 in
+    // console a ogni uscita. Il resto lo pulisce clearToken, a navigazione finita.
+    token.value = null
+    localStorage.removeItem(CHIAVE_AUTH)
+    localStorage.removeItem('token')
+  }
   function clearToken() { 
     token.value = null; 
     utenteAttivo.value = null; 
@@ -83,6 +104,7 @@ export function useStore() {
     categoriaAttiva.value = null
     stagioneCorrente.value = null
     localStorage.removeItem('token')
+    localStorage.removeItem(CHIAVE_AUTH)
     localStorage.removeItem('societa_id')
     localStorage.removeItem('societa_data')
     localStorage.removeItem('stagione_corrente')
@@ -94,45 +116,56 @@ export function useStore() {
     localStorage.removeItem('thof_last_activity')
   }
   
-  // Carica utente salvato
-  const savedUtenteData = localStorage.getItem('utente_data')
-  if (savedUtenteData) {
-    try {
-      utenteAttivo.value = JSON.parse(savedUtenteData)
-    } catch {}
+  // ---- Ripristino da localStorage ----
+  // Solo se il ref e' ancora vuoto: useStore() e' chiamato dal setup di ogni componente e
+  // riscrivere qui (anche con lo stesso contenuto, ma oggetto fresco) ri-spara i watcher
+  // di App.vue su utenteAttivo/societaAttiva, che rilanciano loadStagione/loadUserCategories:
+  // richieste ridondanti a ogni pagina che si apre, e 401 in console quando la sessione e'
+  // gia' morta (es. il ripristino che parte col montare del Login durante il logout).
+  // I ref e localStorage sono comunque sempre in sync: li scrivono insieme le set*.
+  if (!utenteAttivo.value) {
+    const savedUtenteData = localStorage.getItem('utente_data')
+    if (savedUtenteData) {
+      try {
+        utenteAttivo.value = JSON.parse(savedUtenteData)
+      } catch {}
+    }
   }
 
-  // Carica società salvata
-  const savedSocietaData = localStorage.getItem('societa_data')
-  if (savedSocietaData) {
-    try {
-      societaAttiva.value = JSON.parse(savedSocietaData)
-      applySocietaColors(societaAttiva.value)
-    } catch (e) {
-      const savedSocietaId = localStorage.getItem('societa_id')
-      if (savedSocietaId) {
-        societaAttiva.value = { id: parseInt(savedSocietaId) }
+  if (!societaAttiva.value) {
+    const savedSocietaData = localStorage.getItem('societa_data')
+    if (savedSocietaData) {
+      try {
+        societaAttiva.value = JSON.parse(savedSocietaData)
+        applySocietaColors(societaAttiva.value)
+      } catch (e) {
+        const savedSocietaId = localStorage.getItem('societa_id')
+        if (savedSocietaId) {
+          societaAttiva.value = { id: parseInt(savedSocietaId) }
+        }
       }
     }
   }
 
-  // Carica stagione salvata
-  const savedStagione = localStorage.getItem('stagione_corrente')
-  if (savedStagione) {
-    try {
-      stagioneCorrente.value = parseInt(savedStagione)
-    } catch {}
+  if (!stagioneCorrente.value) {
+    const savedStagione = localStorage.getItem('stagione_corrente')
+    if (savedStagione) {
+      try {
+        stagioneCorrente.value = parseInt(savedStagione)
+      } catch {}
+    }
   }
 
-  // Carica categoria salvata
-  const savedCategoriaData = localStorage.getItem('categoria_data')
-  if (savedCategoriaData) {
-    try {
-      categoriaAttiva.value = JSON.parse(savedCategoriaData)
-    } catch (e) {
-      const savedCatId = localStorage.getItem('categoria_id')
-      if (savedCatId) {
-        categoriaAttiva.value = { id: parseInt(savedCatId) }
+  if (!categoriaAttiva.value) {
+    const savedCategoriaData = localStorage.getItem('categoria_data')
+    if (savedCategoriaData) {
+      try {
+        categoriaAttiva.value = JSON.parse(savedCategoriaData)
+      } catch (e) {
+        const savedCatId = localStorage.getItem('categoria_id')
+        if (savedCatId) {
+          categoriaAttiva.value = { id: parseInt(savedCatId) }
+        }
       }
     }
   }
@@ -151,6 +184,7 @@ export function useStore() {
     setStagioneCorrente, 
     setSocietaAttiva,
     setListaSocieta, 
+    segnaUscita,
     clearToken 
   }
 }

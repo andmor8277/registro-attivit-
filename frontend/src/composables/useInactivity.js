@@ -46,10 +46,19 @@ export function clearActivity() {
   } catch (e) {}
 }
 
+// C'e' una sessione? Il token in localStorage esiste solo sull'APK; nel browser c'e' il
+// segnalacro thof_auth, perche' il JWT vero sta nel cookie httpOnly che JS non puo' leggere.
+export function sessionePresente() {
+  try {
+    return !!(localStorage.getItem('token') || localStorage.getItem('thof_auth'))
+  } catch (e) {
+    return false
+  }
+}
+
 export function isSessionExpired() {
   if (isNativeApp()) return false
-  const token = localStorage.getItem('token')
-  if (!token) return false
+  if (!sessionePresente()) return false
   const lastActStr = localStorage.getItem(INACTIVITY_STORAGE_KEY)
   if (!lastActStr) return false
   const elapsed = Date.now() - parseInt(lastActStr, 10)
@@ -81,14 +90,14 @@ export function initInactivityTracker(onTimeout) {
     window.addEventListener('focus', handleVisibilityOrFocus)
 
     window.addEventListener('storage', (e) => {
-      if (e.key === 'token' && !e.newValue) {
+      if ((e.key === 'token' || e.key === 'thof_auth') && !e.newValue) {
         if (typeof onTimeoutCallback === 'function') onTimeoutCallback()
       }
     })
   }
 
   // Se l'utente è loggato e non c'è ancora un timestamp, inizializzalo
-  if (localStorage.getItem('token') && !localStorage.getItem(INACTIVITY_STORAGE_KEY)) {
+  if (sessionePresente() && !localStorage.getItem(INACTIVITY_STORAGE_KEY)) {
     resetActivity()
   }
 

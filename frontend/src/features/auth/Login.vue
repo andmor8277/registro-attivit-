@@ -319,9 +319,11 @@ onMounted(async () => {
     return
   }
 
-  // Se utente già loggato
-  const storedToken = localStorage.getItem('token')
-  if (!storedToken) return
+  // Se utente già loggato. Il token in localStorage esiste solo sull'APK: nel browser la
+  // sessione sta nel cookie httpOnly, quindi si chiede a /auth/me e si lascia al 401 il
+  // compito di dire "non sei loggato" (qui il suo intercettore non reindirizza: siamo
+  // gia' su /login). E' anche il percorso con cui una sessione con cookie valido si
+  // riprende dopo che i dati del sito sono stati puliti.
   try {
     const me = await getMe()
     setUtenteAttivo(me.data)

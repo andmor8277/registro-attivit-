@@ -18,7 +18,6 @@ from ..core.security import (
     ALGORITHM,
     ACCESS_TOKEN_EXPIRE_MINUTES,
     pwd_context,
-    oauth2_scheme,
     verify_password,
     hash_password,
     validate_password,
@@ -28,6 +27,8 @@ from ..core.security import (
     get_admin,
     get_super_admin,
     check_societa,
+    imposta_cookie_sessione,
+    rimuovi_cookie_sessione,
 )
 from ..core.naming import format_nome, format_cognome
 from ..services.oauth_google import get_google_config, get_google_authorize_url, exchange_google_code
@@ -106,8 +107,26 @@ def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Ses
     token = create_token({"sub": user.username, "is_admin": user.is_admin, "societa_id": user.societa_id, "is_super_admin": user.is_super_admin})
     # Il frontend usa questo flag per aprire subito la finestra di cambio password: da solo non
     # e' sufficiente, l'applicazione vera del vincolo sta in get_current_user
-    return {"access_token": token, "token_type": "bearer",
-            "deve_cambiare_password": bool(getattr(user, "deve_cambiare_password", False))}
+    corpo = {"access_token": token, "token_type": "bearer",
+             "deve_cambiare_password": bool(getattr(user, "deve_cambiare_password", False))}
+    resp = JSONResponse(corpo)
+    # Il token esce ANCHE nel cookie httpOnly: per il browser e' l'unica copia che uno script
+    # iniettato non puo' leggere. Il body resta per l'APK (che autentica con Bearer) e per i
+    # test API: nessuno dei due legge i cookie.
+    imposta_cookie_sessione(resp, token, request)
+    return resp
+
+
+@router.post("/logout")
+def logout():
+    # Nessuna dipendenza di autenticazione: deve funzionare anche con la sessione gia'
+    # scaduta, altrimenti il "Esci" di un utente con token morto non pulirebbe il cookie.
+    # Cancellare il cookie non revoca il JWT in se (resta valido fino a exp se qualcuno se
+    # ne fosse fatto una copia): per il browser pero' il cookie e' l'unica copia, quindi
+    # qui la sessione muore davvero — cosa che il vecchio logout, solo localStorage, non
+    # garantiva nemmeno questo.
+    resp = JSONResponse({"ok": True})
+    return rimuovi_cookie_sessione(resp)
 
 @router.get("/me")
 def me(current_user: Utente = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -584,6 +603,9 @@ async def google_callback(
             "requires_registration": False,
             "is_mobile": is_mobile
         })
+        # Stesso motivo del login: nel browser il JWT deve stare nel cookie httpOnly, non in
+        # localStorage. Il body resta per il percorso mobile (intent:// verso l'APK).
+        imposta_cookie_sessione(resp, token, request)
         return _clear_oauth_cookies(resp)
 
     if not invito:
@@ -638,6 +660,7 @@ class RegistrazioneData(BaseModel):
 @router.post("/google/registra")
 def registra_utente_google(
     data: RegistrazioneData,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     """Crea utente dopo Google OAuth + form registrazione.
@@ -718,7 +741,7 @@ def registra_utente_google(
         "is_super_admin": utente.is_super_admin
     })
 
-    return {
+    resp = JSONResponse({
         "access_token": token,
         "token_type": "bearer",
         "user": {
@@ -731,4 +754,8 @@ def registra_utente_google(
             "cognome": utente.cognome,
             "ruolo": utente.ruolo
         }
-    }
+    })
+    # Come login e callback: il browser riceve il JWT nel cookie httpOnly, il body resta
+    # per il percorso mobile (l'APK lo riceve via intent:// e usa Bearer).
+    imposta_cookie_sessione(resp, token, request)
+    return resp

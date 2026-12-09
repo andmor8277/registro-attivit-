@@ -16,9 +16,28 @@ export function getApiBaseUrl() {
 
 export const api = axios.create({ baseURL: getApiBaseUrl(), timeout: 15000 })
 
+// Chiede al server di cancellare il cookie di sessione. Da chiamare PRIMA di ogni
+// reindirizzamento verso /login (logout volontario, scadenza per inattivita'): il browser
+// non ha piu' il JWT in localStorage da togliere, il cookie httpOnly lo cancella solo il
+// server. Restituisce la promessa (mai reject): chi puo' aspettare la aspetti — se il
+// push verso /login parte prima che la cancellazione sia processata, il getMe del Login
+// montato dopo trova il cookie ancora vivo, si crede "gia' loggato" e rispedisce in Home
+// dove i caricamenti partono col cookie ormai morto (misurato: 4 x 401 in console).
+// fetch e non l'istanza `api` perche' il suo intercettore sul 401 reindirizzerebbe a sua
+// volta, e un logout con sessione gia' morta non deve produrre nessun effetto a schermo.
+export function scollegaSessioneRemota() {
+  try {
+    return fetch(`${getApiBaseUrl()}/auth/logout`, { method: 'POST', keepalive: true }).catch(() => {})
+  } catch (e) {
+    return Promise.resolve()
+  }
+}
+
 api.interceptors.request.use(config => {
   if (isSessionExpired()) {
+    scollegaSessioneRemota()
     localStorage.removeItem('token')
+    localStorage.removeItem('thof_auth')
     localStorage.removeItem('societa_id')
     localStorage.removeItem('societa_data')
     localStorage.removeItem('utente_data')
@@ -28,8 +47,13 @@ api.interceptors.request.use(config => {
     }
     return Promise.reject(new Error('Sessione scaduta per inattività'))
   }
-  const token = localStorage.getItem('token')
-  if (token) config.headers.Authorization = `Bearer ${token}`
+  // Bearer solo sull'APK: il suo WebView chiama l'API cross-origin e il cookie SameSite=Lax
+  // non viaggerebbe. Nel browser nessun header: il cookie thof_session parte da solo sulle
+  // richieste same-origin, ed e' l'unica copia del JWT che lo script non puo' leggere.
+  if (Capacitor.isNativePlatform()) {
+    const token = localStorage.getItem('token')
+    if (token) config.headers.Authorization = `Bearer ${token}`
+  }
   const activeSocietaId = localStorage.getItem('societa_id')
   if (activeSocietaId) {
     config.headers['X-Societa-Id'] = activeSocietaId
@@ -43,6 +67,7 @@ api.interceptors.response.use(
   error => {
     if (error.response?.status === 401) {
       localStorage.removeItem('token')
+      localStorage.removeItem('thof_auth')
       localStorage.removeItem('societa_id')
       localStorage.removeItem('societa_data')
       localStorage.removeItem('utente_data')

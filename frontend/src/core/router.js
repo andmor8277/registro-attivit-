@@ -1,7 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useStore } from '../store.js'
 import { getMe } from './api/auth.js'
-import { isSessionExpired, clearActivity, recordActivity } from '../composables/useInactivity.js'
+import { isSessionExpired, clearActivity, recordActivity, sessionePresente } from '../composables/useInactivity.js'
+import { scollegaSessioneRemota } from './api/client.js'
 import { checkAppVersion } from './versionCheck.js'
 
 const store = useStore()
@@ -21,7 +22,7 @@ let userPromise = null
 
 export async function caricaUtente(force = false) {
   if (!force && store.utenteAttivo.value) return store.utenteAttivo.value
-  if (!localStorage.getItem('token')) return null
+  if (!sessionePresente()) return null
   if (!userPromise) {
     userPromise = (async () => {
       let lastErr = null
@@ -108,25 +109,32 @@ export const router = createRouter({
 })
 
 router.beforeEach(async (to, from, next) => {
-  const token = localStorage.getItem('token')
+  // Nel browser il JWT sta nel cookie httpOnly: qui si guarda il segnalacro thof_auth
+  // (o il token dell'APK). La verifica vera resta il 401 del server.
+  const loggato = sessionePresente()
 
-  if (token && isSessionExpired()) {
-    store.clearToken()
+  if (loggato && isSessionExpired()) {
+    // Anche qui si aspetta il server: la navigazione e' SPA, il Login montato subito dopo
+    // interroga /auth/me e senza l'attesa vincerebbe la corsa col cookie ancora vivo. Qui
+    // basta il marker: il 401 che il Login ricevera' fa gia' clearToken (svuotamento
+    // completo a smontaggio della pagina precedente avvenuto).
+    await scollegaSessioneRemota()
+    store.segnaUscita()
     clearActivity()
     return next('/login?session_expired=1')
   }
 
-  if (token) {
+  if (loggato) {
     recordActivity()
   }
 
   let user = store.utenteAttivo.value
   const isSuperAdmin = user?.is_super_admin || user?.ruolo === 'super_admin'
 
-  if (to.meta.requiresAuth && !token) return next('/login')
-  if (to.path === '/login' && token && !isSuperAdmin && !to.query.selezione && !to.query.invito) return next('/')
+  if (to.meta.requiresAuth && !loggato) return next('/login')
+  if (to.path === '/login' && loggato && !isSuperAdmin && !to.query.selezione && !to.query.invito) return next('/')
 
-  if (to.meta.requiresAuth && token && !user) {
+  if (to.meta.requiresAuth && loggato && !user) {
     try {
       user = await caricaUtente()
     } catch (err) {

@@ -2,6 +2,7 @@ import os
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import OAuth2PasswordBearer
@@ -24,6 +25,12 @@ DEFAULT_PASSWORD = os.environ.get("DEFAULT_PASSWORD")
 
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", 60 * 24 * 30))  # Default 30 giorni per evitare logout frequenti su app mobile
+
+# Il cookie di sessione del browser. httpOnly: il JWT non vive piu' in localStorage, dove
+# qualunque script iniettato lo legge e lo esfiltrta. L'APK continua col Bearer header:
+# il suo WebView chiama l'API cross-origin (https://localhost -> dominio pubblico) e un
+# cookie SameSite=Lax non viaggerebbe mai su quelle richieste.
+COOKIE_SESSIONE = "thof_session"
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
@@ -94,6 +101,49 @@ def create_token(data: dict):
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
+def _token_da_richiesta(request: Request) -> Optional[str]:
+    # Header prima: e' la via esplicita (APK, test API, curl). Il cookie e' la via del
+    # browser, che non puo' mettere le mani sul JWT ma lo manda da solo su ogni richiesta
+    # same-origin. Un header presente vince sempre: chi lo manda sa cosa sta facendo.
+    auth = request.headers.get("Authorization") or ""
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return request.cookies.get(COOKIE_SESSIONE)
+
+
+async def credenziali_richieste(request: Request) -> str:
+    token = _token_da_richiesta(request)
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="Non autenticato",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return token
+
+
+def imposta_cookie_sessione(resp, token: str, request: Request):
+    # Stessa rilevazione https di oauth_state in auth.py: dietro il proxy esterno la
+    # richiesta arriva al container in http, ma x-forwarded-proto dice la verita'. Su DEV
+    # (http puro) Secure resterebbe falso e il cookie funziona lo stesso.
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    resp.set_cookie(
+        key=COOKIE_SESSIONE,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=secure,
+        path="/",
+        max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
+    return resp
+
+
+def rimuovi_cookie_sessione(resp):
+    resp.delete_cookie(COOKIE_SESSIONE, path="/", httponly=True, samesite="lax")
+    return resp
+
+
 # Pochi percorsi restano raggiungibili a chi deve ancora cambiare la password temporanea.
 # Senza questa lista il flag sarebbe solo un suggerimento del frontend: chi chiama l'API a
 # mano continuerebbe a leggere anagrafiche e presenze con la password ricevuta dal reset.
@@ -115,10 +165,10 @@ def _consentito_senza_cambio_password(path: str, user) -> bool:
             and parti[3] == "password" and parti[2] == str(user.id))
 
 
-def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db),
+def get_current_user(credenziali: str = Depends(credenziali_richieste), db: Session = Depends(get_db),
                      request: Request = None):
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(credenziali, SECRET_KEY, algorithms=[ALGORITHM])
         username = payload.get("sub")
         if not username:
             raise HTTPException(status_code=401, detail="Token non valido")

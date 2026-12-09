@@ -560,12 +560,13 @@ import { App as CapApp } from '@capacitor/app'
 import { Browser } from '@capacitor/browser'
 import { Capacitor } from '@capacitor/core'
 import { initInactivityTracker, clearActivity, isSessionExpired } from './composables/useInactivity.js'
+import { scollegaSessioneRemota } from './core/api/client.js'
 import { toast } from './composables/useToast.js'
 import AppUpdateNotice from './components/AppUpdateNotice.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import ToastHost from './components/ToastHost.vue'
 
-const { token, setToken, utenteAttivo, setUtenteAttivo, clearToken, setStagioneCorrente, stagioneCorrente, societaAttiva, setSocietaAttiva, hideTopbar, categoriaAttiva, setCategoria } = useStore()
+const { token, setToken, utenteAttivo, setUtenteAttivo, clearToken, segnaUscita, setStagioneCorrente, stagioneCorrente, societaAttiva, setSocietaAttiva, hideTopbar, categoriaAttiva, setCategoria } = useStore()
 const router = useRouter()
 const route = useRoute()
 
@@ -751,9 +752,16 @@ async function cambiaPassword() {
 }
 
 async function logout() {
+  // Prima il server cancella il cookie httpOnly (nel browser e' l'unica copia del JWT) e
+  // SI ASPETTA la risposta: navigare prima aprirebbe la corsa col getMe del Login (vedi
+  // scollegaSessioneRemota). Poi il marker (la guardia altrimenti rimanderebbe a '/'), il
+  // push, e SOLO a smontaggio avvenuto lo store reattivo: svuotarlo prima fa ripartire i
+  // watcher della pagina con la sessione gia' morta (401 in console, misurato).
+  await scollegaSessioneRemota()
   clearActivity()
+  segnaUscita()
+  await router.push('/login')
   clearToken()
-  router.push('/login')
 }
 
 async function loadStagione() {
@@ -849,20 +857,26 @@ onMounted(async () => {
     })
   }
 
-  initInactivityTracker(() => {
+  initInactivityTracker(async () => {
+    // Stesso ordine del logout: server, marker, navigazione, store. La navigazione e' SPA,
+    // quindi senza l'attesa il Login montato dopo vincerebbe la corsa col cookie ancora vivo.
+    await scollegaSessioneRemota()
     clearActivity()
-    clearToken()
+    segnaUscita()
     if (!route.path.includes('/login')) {
-      router.push('/login?session_expired=1')
+      await router.push('/login?session_expired=1')
     }
+    clearToken()
   })
 
   if (token.value && isSessionExpired()) {
+    await scollegaSessioneRemota()
     clearActivity()
-    clearToken()
+    segnaUscita()
     if (!route.path.includes('/login')) {
-      router.push('/login?session_expired=1')
+      await router.push('/login?session_expired=1')
     }
+    clearToken()
     return
   }
 
