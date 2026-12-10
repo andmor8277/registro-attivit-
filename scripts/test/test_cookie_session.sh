@@ -107,7 +107,11 @@ COOKIE_CATTIVO="thof_session=$SIG_ROTTO; Path=/"
 ME_CATTIVO="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/auth/me" -H "Cookie: $COOKIE_CATTIVO")"
 ck "cookie manomesso -> 401 (la firma vale anche sulla via cookie)" "$ME_CATTIVO" "401"
 
-# ── 7: logout cancella il cookie ────────────────────────────────────────────
+# ── 7: prima del logout, un'altra rotta autenticata accetta il cookie ────────
+CAT="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/categorie/" -H "Cookie: $COOKIE")"
+ck "una rotta qualunque (GET /categorie/) accetta il cookie -> 200" "$CAT" "200"
+
+# ── 8: logout cancella il cookie e revoca il JWT server-side (M-01) ─────────
 OUT="$(curl -s -D - -o /dev/null -X POST "$BASE/auth/logout" -H "Cookie: $COOKIE")"
 ck "POST /auth/logout -> 200" "$(printf '%s' "$OUT" | head -1 | grep -o '200' | head -1)" "200"
 SET_OUT="$(printf '%s' "$OUT" | grep -i '^set-cookie:' | grep -i 'thof_session=' | head -1)"
@@ -119,13 +123,15 @@ case "$SET_OUT" in
 esac
 ckcontiene "la cancellazione ha Max-Age=0 o Expires nel passato" "$SET_OUT" "Max-Age=0"
 
-# ── 8: logout senza cookie -> 200 lo stesso ─────────────────────────────────
+# ── 9: dopo il logout il vecchio JWT (cookie o Bearer) e' revocato -> 401 ───
+REV_COOKIE="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/auth/me" -H "Cookie: $COOKIE")"
+ck "dopo logout il vecchio cookie e' rifiutato server-side -> 401" "$REV_COOKIE" "401"
+REV_BEARER="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/auth/me" -H "Authorization: Bearer $TOKEN")"
+ck "dopo logout il vecchio Bearer e' rifiutato server-side -> 401" "$REV_BEARER" "401"
+
+# ── 10: logout senza cookie -> 200 lo stesso ────────────────────────────────
 OUT2="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/auth/logout")"
 ck "logout senza cookie -> 200 (deve funzionare a sessione gia' morta)" "$OUT2" "200"
-
-# ── 9: dopo il login, un'altra rotta autenticata accetta il cookie ──────────
-CAT="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/categorie/" -H "Cookie: $COOKIE")"
-ck "una rotta qualunque (GET /categorie/) accetta il cookie -> 200" "$CAT" "200"
 
 echo "  $pass passati, $fail falliti"
 [ "$fail" = "0" ] || exit 1

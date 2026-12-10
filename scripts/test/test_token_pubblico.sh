@@ -9,7 +9,7 @@ pass=0; fail=0
 ck() { if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "  ok   $1"; else fail=$((fail+1)); echo "  FAIL $1 -> '$2' (atteso '$3')"; fi }
 
 echo "--- preparazione ---"
-CAT=$(q "SELECT id FROM categorie WHERE societa_id IS NOT NULL ORDER BY id LIMIT 1")
+CAT=$(q "SELECT id FROM categorie WHERE societa_id IS NOT NULL AND COALESCE(is_archiviata, 0) = 0 ORDER BY id LIMIT 1")
 echo "  categoria di prova: $CAT"
 
 echo "--- 1. il vecchio accesso per ID deve essere MORTO ---"

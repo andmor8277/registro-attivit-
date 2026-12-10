@@ -9,6 +9,7 @@ from ..core.security import get_segreteria
 from ..models import Utente
 from ..schemas import OpendayCreate, OpendayUpdate
 from ..core.deps import get_societa_filter, resolve_tenant_societa_id
+from ..core.encryption import safe_encrypt, safe_decrypt
 from typing import Optional
 
 router = APIRouter()
@@ -50,6 +51,10 @@ def get_openday(
     for r in rows:
         d = dict(r._mapping)
         d['date_prova'] = d['date_prova'] if d['date_prova'] else []
+        if d.get('tel_papa'):
+            d['tel_papa'] = safe_decrypt(db, d['tel_papa'])
+        if d.get('tel_mamma'):
+            d['tel_mamma'] = safe_decrypt(db, d['tel_mamma'])
         result.append(d)
     return result
 
@@ -80,8 +85,8 @@ def create_openday(
         nulla_osta=entry.nulla_osta or False,
         certificato_medico=entry.certificato_medico or False,
         scadenza_certificato=entry.scadenza_certificato,
-        tel_papa=entry.tel_papa,
-        tel_mamma=entry.tel_mamma,
+        tel_papa=safe_encrypt(db, entry.tel_papa) if entry.tel_papa else None,
+        tel_mamma=safe_encrypt(db, entry.tel_mamma) if entry.tel_mamma else None,
         email_papa=entry.email_papa,
         email_mamma=entry.email_mamma,
         creato_il=datetime.now()
@@ -94,7 +99,8 @@ def create_openday(
         "data_nascita": str(o.data_nascita), "iscritto": False, "persona_id": None,
         "date_prova": o.date_prova or [], "nulla_osta": o.nulla_osta,
         "certificato_medico": o.certificato_medico, "scadenza_certificato": str(o.scadenza_certificato) if o.scadenza_certificato else None,
-        "tel_papa": o.tel_papa, "tel_mamma": o.tel_mamma,
+        "tel_papa": safe_decrypt(db, o.tel_papa) if o.tel_papa else None,
+        "tel_mamma": safe_decrypt(db, o.tel_mamma) if o.tel_mamma else None,
         "email_papa": o.email_papa, "email_mamma": o.email_mamma
     }
 
@@ -110,6 +116,8 @@ def update_openday(entry_id: int, entry: OpendayUpdate, request: Request = None,
     for field, val in fields.items():
         if field == "cognome" and val is not None: val = format_cognome(val)
         if field == "nome" and val is not None: val = format_nome(val)
+        if field in ("tel_papa", "tel_mamma") and val:
+            val = safe_encrypt(db, val)
         setattr(o, field, val)
     db.commit()
     db.refresh(o)
@@ -118,7 +126,8 @@ def update_openday(entry_id: int, entry: OpendayUpdate, request: Request = None,
         "data_nascita": str(o.data_nascita), "iscritto": o.iscritto, "persona_id": o.persona_id,
         "date_prova": o.date_prova or [], "nulla_osta": o.nulla_osta,
         "certificato_medico": o.certificato_medico, "scadenza_certificato": str(o.scadenza_certificato) if o.scadenza_certificato else None,
-        "tel_papa": o.tel_papa, "tel_mamma": o.tel_mamma,
+        "tel_papa": safe_decrypt(db, o.tel_papa) if o.tel_papa else None,
+        "tel_mamma": safe_decrypt(db, o.tel_mamma) if o.tel_mamma else None,
         "email_papa": o.email_papa, "email_mamma": o.email_mamma
     }
 
@@ -164,15 +173,16 @@ def iscrivi_openday(entry_id: int, request: Request = None, current_user: Utente
     if not cat:
         raise HTTPException(status_code=400, detail=f"Nessuna categoria attiva per l'anno {anno_nascita}")
 
-    from ..routers.persone import safe_encrypt
+    plain_papa = safe_decrypt(db, o.tel_papa) if o.tel_papa else None
+    plain_mamma = safe_decrypt(db, o.tel_mamma) if o.tel_mamma else None
     p = models.Persona(
         societa_id=o.societa_id,
         nome=o.nome,
         cognome=o.cognome,
         data_nascita=o.data_nascita,
         categoria_id=cat.id,
-        tel_papa=safe_encrypt(db, o.tel_papa) if o.tel_papa else None,
-        tel_mamma=safe_encrypt(db, o.tel_mamma) if o.tel_mamma else None,
+        tel_papa=safe_encrypt(db, plain_papa) if plain_papa else None,
+        tel_mamma=safe_encrypt(db, plain_mamma) if plain_mamma else None,
         email1=o.email_papa,
         email2=o.email_mamma,
         scadenza_certificato=o.scadenza_certificato

@@ -548,7 +548,7 @@
           }
         }
       }
-      parent.postMessage({type:'elementsUpdated',elements:getElements(),canvasTs:canvasModifiedAt,nonRiconosciuti:tipiNonRiconosciuti()},'*');
+      parent.postMessage({type:'elementsUpdated',elements:getElements(),canvasTs:canvasModifiedAt,nonRiconosciuti:tipiNonRiconosciuti()},(window.location.origin&&window.location.origin!=='null')?window.location.origin:'*');
     }catch(e){}
   }
 
@@ -723,10 +723,11 @@
   }
 
   window.addEventListener('message',function(e){
+    if(window.location.origin&&window.location.origin!=='null'&&e.origin!==window.location.origin)return;
     if(e.data&&e.data.type==='getElements'){
       try{
         var elements=getElements();
-        parent.postMessage({type:'elementsUpdated',elements:elements,canvasTs:canvasModifiedAt,nonRiconosciuti:tipiNonRiconosciuti()},'*');
+        parent.postMessage({type:'elementsUpdated',elements:elements,canvasTs:canvasModifiedAt,nonRiconosciuti:tipiNonRiconosciuti()},(window.location.origin&&window.location.origin!=='null')?window.location.origin:'*');
       }catch(ex){
         console.error('[Lavagna] Errore nel recupero elementi:', ex);
       }
@@ -762,7 +763,7 @@
     var halfFactor=fieldMode==='half'?0.5:1;
     var chrome=window.innerHeight-wrap.clientHeight;
     var needed=Math.round(wrap.clientWidth*halfFactor/ratio+chrome);
-    if(needed>0){parent.postMessage({type:'requestHeight',height:needed,width:Math.round(wrap.clientWidth)},'*')}
+    if(needed>0){parent.postMessage({type:'requestHeight',height:needed,width:Math.round(wrap.clientWidth)},(window.location.origin&&window.location.origin!=='null')?window.location.origin:'*')}
   }
 
   function drawField(){
@@ -1470,7 +1471,7 @@ function createBall(x,y){
   document.querySelectorAll('.field-chip').forEach(function(chip){
     chip.onclick=function(){
       document.querySelectorAll('.field-chip').forEach(function(c){c.classList.remove('active')});
-      chip.classList.add('active');fieldMode=chip.dataset.mode;drawField();repositionElements();parent.postMessage({type:'fieldModeChanged', mode:fieldMode}, '*');
+      chip.classList.add('active');fieldMode=chip.dataset.mode;drawField();repositionElements();parent.postMessage({type:'fieldModeChanged', mode:fieldMode}, (window.location.origin&&window.location.origin!=='null')?window.location.origin:'*');
     };
   });
 

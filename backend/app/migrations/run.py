@@ -1973,6 +1973,42 @@ def run_migrations():
                 print(f"Migration warning (tornei_gare squadre interne): {e}")
                 conn.rollback()
 
+            # Sicurezza Pacchetto 2 (M-01): colonne per revoca server-side dei JWT e stato account
+            try:
+                for col, ddl in [
+                    ("token_version", "INTEGER NOT NULL DEFAULT 1"),
+                    ("is_active", "BOOLEAN NOT NULL DEFAULT TRUE"),
+                ]:
+                    esiste = conn.execute(text(
+                        "SELECT 1 FROM information_schema.columns "
+                        "WHERE table_schema = current_schema() AND table_name = 'utenti' "
+                        "  AND column_name = :c"
+                    ), {"c": col}).first()
+                    if not esiste:
+                        conn.execute(text(f"ALTER TABLE utenti ADD COLUMN {col} {ddl}"))
+                        conn.commit()
+                        print(f"Migration: utenti.{col} aggiunta")
+            except Exception as e:
+                print(f"Migration warning (utenti token_version/is_active): {e}")
+                conn.rollback()
+
+            # Sicurezza Pacchetto 2 (H-03): allarga openday.tel_papa/tel_mamma da VARCHAR(20)
+            # a VARCHAR(255) per contenere i ciphertext AES-256-GCM dei numeri di telefono
+            try:
+                for col in ("tel_papa", "tel_mamma"):
+                    row = conn.execute(text(
+                        "SELECT character_maximum_length FROM information_schema.columns "
+                        "WHERE table_schema = current_schema() AND table_name = 'openday' "
+                        "  AND column_name = :c"
+                    ), {"c": col}).first()
+                    if row and row[0] is not None and row[0] < 255:
+                        conn.execute(text(f"ALTER TABLE openday ALTER COLUMN {col} TYPE VARCHAR(255)"))
+                        conn.commit()
+                        print(f"Migration: openday.{col} allargata a VARCHAR(255)")
+            except Exception as e:
+                print(f"Migration warning (openday tel VARCHAR(255)): {e}")
+                conn.rollback()
+
         finally:
             if has_lock:
                 try:

@@ -30,23 +30,23 @@ body() { curl -s --max-time 25 "$@"; }
 # errore vero proprio per non confondere "rate limit" con "password sbagliata".
 tok() {
   local out code i
-  for i in 1 2 3 4 5; do
+  for i in 1 2 3 4 5 6 7 8; do
     out=$(curl -s -w '\n%{http_code}' --max-time 25 -X POST "$D/auth/token" \
              --data-urlencode "username=$1" --data-urlencode "password=$2")
     code="${out##*$'\n'}"
-    if [ "$code" = "429" ]; then sleep 8; continue; fi
+    if [ "$code" = "429" ]; then sleep 10; continue; fi
     printf '%s' "${out%$'\n'*}" | python3 -c "import sys,json;print(json.load(sys.stdin).get('access_token',''))" 2>/dev/null
     return 0
   done
-  echo ""   # ancora 429 dopo 5 tentativi: meglio un token vuoto che un falso positivo
+  echo ""   # ancora 429 dopo 8 tentativi: meglio un token vuoto che un falso positivo
 }
 loginraw() {
   local out code i
-  for i in 1 2 3 4 5; do
+  for i in 1 2 3 4 5 6 7 8; do
     out=$(curl -s -w '\n%{http_code}' --max-time 25 -X POST "$D/auth/token" \
              --data-urlencode "username=$1" --data-urlencode "password=$2")
     code="${out##*$'\n'}"
-    if [ "$code" = "429" ]; then sleep 8; continue; fi
+    if [ "$code" = "429" ]; then sleep 10; continue; fi
     printf '%s' "${out%$'\n'*}"
     return 0
   done

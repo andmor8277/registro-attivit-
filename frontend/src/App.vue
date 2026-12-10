@@ -729,7 +729,12 @@ async function cambiaPassword() {
   passwordLoading.value = true
   
   try {
-    await changePassword(utenteAttivo.value.id, passwordForm.value.attuale, passwordForm.value.nuova)
+    const res = await changePassword(utenteAttivo.value.id, passwordForm.value.attuale, passwordForm.value.nuova)
+    // Su APK (Bearer token), il cambio password revoca il vecchio JWT e restituisce il nuovo;
+    // sul browser il cookie httpOnly e' gia' stato aggiornato dalla risposta Set-Cookie.
+    if (res?.data?.access_token && token.value && token.value !== 'sessione-cookie') {
+      setToken(res.data.access_token)
+    }
     passwordSuccess.value = 'Password cambiata con successo!'
     passwordForm.value = { attuale: '', nuova: '', conferma: '' }
     // Si rilegge /me: e' li' che vive il flag di cambio obbligatorio, e finche' resta vero il

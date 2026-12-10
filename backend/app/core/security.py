@@ -175,6 +175,12 @@ def get_current_user(credenziali: str = Depends(credenziali_richieste), db: Sess
         user = db.query(Utente).filter(Utente.username == username).first()
         if not user:
             raise HTTPException(status_code=401, detail="Utente non trovato")
+        if not getattr(user, "is_active", True):
+            raise HTTPException(status_code=401, detail="Account disattivato")
+        current_tv = getattr(user, "token_version", 1) or 1
+        token_tv = payload.get("tv")
+        if (token_tv is not None and token_tv != current_tv) or (token_tv is None and current_tv > 1):
+            raise HTTPException(status_code=401, detail="Sessione revocata")
         if getattr(user, "deve_cambiare_password", False) and not _consentito_senza_cambio_password(
             request.url.path if request is not None else "", user
         ):

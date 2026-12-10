@@ -42,6 +42,14 @@ let elementsResolve = null
 let elementsTimeout = null
 let unloadHandler = null
 
+const safeTargetOrigin = () =>
+  window.location.origin && window.location.origin !== 'null' ? window.location.origin : '*'
+
+const isTrustedOrigin = (origin) => {
+  const own = window.location.origin
+  return !own || own === 'null' || origin === own
+}
+
 onMounted(() => {
   const params = new URLSearchParams()
   params.set('fieldMode', props.fieldMode || 'full')
@@ -53,7 +61,7 @@ onMounted(() => {
         window.addEventListener('message', handleMessage)
         // Chiedi all'iframe l'altezza ideale per il campo a piena larghezza
         try {
-          boardIframe.value.contentWindow.postMessage({type:'requestSize'}, '*')
+          boardIframe.value.contentWindow.postMessage({type:'requestSize'}, safeTargetOrigin())
         } catch(e) {}
         // Invia elementi via postMessage dopo il load
         const hasElements = props.elements && props.elements.length > 0
@@ -61,7 +69,7 @@ onMounted(() => {
           lastSentElements.value = JSON.stringify(props.elements)
           try {
             const clonedElements = JSON.parse(JSON.stringify(props.elements))
-            boardIframe.value.contentWindow.postMessage({type:'loadElements', elements: clonedElements}, '*')
+            boardIframe.value.contentWindow.postMessage({type:'loadElements', elements: clonedElements}, safeTargetOrigin())
           } catch(e) {
             console.error('[TacticalBoard] Errore invio elementi iniziali:', e)
           }
@@ -82,6 +90,7 @@ onUnmounted(() => {
 
 function handleMessage(event) {
   if (!boardIframe.value || event.source !== boardIframe.value.contentWindow) return
+  if (!isTrustedOrigin(event.origin)) return
 
   if (event.data && event.data.type === 'requestHeight') {
     const h = Math.round(event.data.height || 0)
@@ -128,7 +137,7 @@ watch(() => props.elements, (newElements) => {
 
   try {
     const clonedElements = JSON.parse(JSON.stringify(newElements))
-    iframeWindow.postMessage({type:'loadElements', elements: clonedElements, canvasTs: lastCanvasTs.value}, '*')
+    iframeWindow.postMessage({type:'loadElements', elements: clonedElements, canvasTs: lastCanvasTs.value}, safeTargetOrigin())
   } catch(e) {
     console.error('[TacticalBoard] Errore invio elementi all\'iframe:', e)
   }
@@ -138,7 +147,7 @@ watch(() => props.fieldMode, (newMode) => {
   const iframeWindow = boardIframe.value?.contentWindow
   if (iframeWindow) {
     try {
-      iframeWindow.postMessage({type:'updateFieldMode', mode: newMode}, '*')
+      iframeWindow.postMessage({type:'updateFieldMode', mode: newMode}, safeTargetOrigin())
     } catch(e) {
       console.error('[TacticalBoard] Errore invio fieldMode:', e)
     }
@@ -157,7 +166,7 @@ function requestElements() {
     }, 2000)
 
     const handler = (event) => {
-      if (event.source === iframeWindow && event.data && event.data.type === 'elementsUpdated') {
+      if (event.source === iframeWindow && isTrustedOrigin(event.origin) && event.data && event.data.type === 'elementsUpdated') {
         clearTimeout(elementsTimeout)
         isRequesting.value = false
         window.removeEventListener('message', handler)
@@ -166,7 +175,7 @@ function requestElements() {
     }
 
     window.addEventListener('message', handler)
-    iframeWindow.postMessage({type:'getElements'}, '*')
+    iframeWindow.postMessage({type:'getElements'}, safeTargetOrigin())
   })
 }
 

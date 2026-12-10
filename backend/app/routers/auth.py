@@ -29,6 +29,7 @@ from ..core.security import (
     check_societa,
     imposta_cookie_sessione,
     rimuovi_cookie_sessione,
+    _token_da_richiesta,
 )
 from ..core.naming import format_nome, format_cognome
 from ..services.oauth_google import get_google_config, get_google_authorize_url, exchange_google_code
@@ -103,8 +104,17 @@ def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Ses
         login_guard.registra_tentativo_fallito(db, form.username)
         raise HTTPException(status_code=401, detail="Credenziali errate")
 
+    if not getattr(user, "is_active", True):
+        raise HTTPException(status_code=403, detail="Account disattivato")
+
     login_guard.login_avvenuto(db, form.username)
-    token = create_token({"sub": user.username, "is_admin": user.is_admin, "societa_id": user.societa_id, "is_super_admin": user.is_super_admin})
+    token = create_token({
+        "sub": user.username,
+        "is_admin": user.is_admin,
+        "societa_id": user.societa_id,
+        "is_super_admin": user.is_super_admin,
+        "tv": getattr(user, "token_version", 1) or 1,
+    })
     # Il frontend usa questo flag per aprire subito la finestra di cambio password: da solo non
     # e' sufficiente, l'applicazione vera del vincolo sta in get_current_user
     corpo = {"access_token": token, "token_type": "bearer",
@@ -118,13 +128,23 @@ def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Ses
 
 
 @router.post("/logout")
-def logout():
+def logout(request: Request, db: Session = Depends(get_db)):
     # Nessuna dipendenza di autenticazione: deve funzionare anche con la sessione gia'
     # scaduta, altrimenti il "Esci" di un utente con token morto non pulirebbe il cookie.
-    # Cancellare il cookie non revoca il JWT in se (resta valido fino a exp se qualcuno se
-    # ne fosse fatto una copia): per il browser pero' il cookie e' l'unica copia, quindi
-    # qui la sessione muore davvero — cosa che il vecchio logout, solo localStorage, non
-    # garantiva nemmeno questo.
+    # Se pero' la richiesta porta un JWT valido, incrementa token_version cosi' la sessione
+    # e' revocata anche server-side (inclusi eventuali token copiati o in Bearer).
+    token = _token_da_richiesta(request)
+    if token:
+        try:
+            payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+            username = payload.get("sub")
+            if username:
+                user = db.query(Utente).filter(Utente.username == username).first()
+                if user:
+                    user.token_version = (getattr(user, "token_version", 1) or 1) + 1
+                    db.commit()
+        except JWTError:
+            pass
     resp = JSONResponse({"ok": True})
     return rimuovi_cookie_sessione(resp)
 
@@ -390,12 +410,13 @@ def reset_password(request: Request, uid: int, current_user: Utente = Depends(ge
     password_temporanea = genera_password_temporanea()
     utente.password_hash = hash_password(password_temporanea)
     utente.deve_cambiare_password = True
+    utente.token_version = (getattr(utente, "token_version", 1) or 1) + 1
     db.commit()
     return {"ok": True, "password_temporanea": password_temporanea,
             "message": "Password reimpostata: comunicala all'utente, dovra' cambiarla al primo accesso"}
 
 @router.put("/utenti/{uid}/password")
-def cambia_password(uid: int, data: PasswordChange, current_user: Utente = Depends(get_current_user), db: Session = Depends(get_db)):
+def cambia_password(uid: int, data: PasswordChange, request: Request, current_user: Utente = Depends(get_current_user), db: Session = Depends(get_db)):
     validate_password(data.nuova)
     # Prima il controllo era `if not current_user.is_admin and current_user.id != uid`, e nel
     # ramo admin la password vecchia non veniva mai chiesta: un admin qualsiasi poteva
@@ -412,8 +433,19 @@ def cambia_password(uid: int, data: PasswordChange, current_user: Utente = Depen
     current_user.password_hash = hash_password(data.nuova)
     # chi ha scelto la propria password non deve piu' cambiarla in forza
     current_user.deve_cambiare_password = False
+    # Revoca eventuali altri token attivi e rilascia un nuovo token per la sessione corrente
+    current_user.token_version = (getattr(current_user, "token_version", 1) or 1) + 1
     db.commit()
-    return {"ok": True}
+    nuovo_token = create_token({
+        "sub": current_user.username,
+        "is_admin": current_user.is_admin,
+        "societa_id": current_user.societa_id,
+        "is_super_admin": current_user.is_super_admin,
+        "tv": current_user.token_version,
+    })
+    resp = JSONResponse({"ok": True, "access_token": nuovo_token, "token_type": "bearer"})
+    imposta_cookie_sessione(resp, nuovo_token, request)
+    return resp
 class GdprVerifyBody(BaseModel):
     codice_fiscale: Optional[str] = None
     categoria_id: Optional[int] = None
@@ -598,6 +630,9 @@ async def google_callback(
             print(f"Google OAuth: callback utente già registrato (match={match_tipo}) con invito attivo")
             raise HTTPException(status_code=400, detail="Utente già registrato. Contatta un amministratore.")
 
+        if not getattr(existing_user, "is_active", True):
+            raise HTTPException(status_code=403, detail="Account disattivato")
+
         if google_sub:
             existing_user.google_sub = google_sub
             db.commit()
@@ -606,7 +641,8 @@ async def google_callback(
             "sub": existing_user.username,
             "is_admin": existing_user.is_admin,
             "societa_id": existing_user.societa_id,
-            "is_super_admin": existing_user.is_super_admin
+            "is_super_admin": existing_user.is_super_admin,
+            "tv": getattr(existing_user, "token_version", 1) or 1,
         })
 
         resp = JSONResponse({
@@ -760,7 +796,8 @@ def registra_utente_google(
         "sub": utente.username,
         "is_admin": utente.is_admin,
         "societa_id": utente.societa_id,
-        "is_super_admin": utente.is_super_admin
+        "is_super_admin": utente.is_super_admin,
+        "tv": getattr(utente, "token_version", 1) or 1,
     })
 
     resp = JSONResponse({

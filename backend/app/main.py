@@ -42,22 +42,36 @@ async def security_headers(request: Request, call_next):
         del response.headers["Server"]
     return response
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "https://thof.crickethouse.mywire.org",
-        "https://dev-thof.crickethouse.mywire.org",
-        "http://localhost:5173",
-        "http://localhost:3000",
-        "http://192.168.178.133:3000",
+def _build_cors_origins() -> list[str]:
+    env_origins = os.environ.get("CORS_ALLOW_ORIGINS", "").strip()
+    if env_origins:
+        return [o.strip().rstrip("/") for o in env_origins.split(",") if o.strip()]
+    frontend_url = os.environ.get("FRONTEND_URL", "http://localhost:5173").strip().rstrip("/")
+    origins = [
+        frontend_url,
         "https://localhost",
-        "http://localhost",
         "capacitor://localhost",
         "ionic://localhost",
-    ],
+    ]
+    # Le origini di sviluppo/LAN si aggiungono solo fuori da PROD
+    if frontend_url != "https://thof.crickethouse.mywire.org":
+        origins.extend([
+            "https://dev-thof.crickethouse.mywire.org",
+            "http://localhost:5173",
+            "http://localhost:3000",
+            "http://192.168.178.133:3000",
+            "http://localhost",
+        ])
+    # Deduplica preservando l'ordine
+    return list(dict.fromkeys(o for o in origins if o))
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_build_cors_origins(),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "Origin", "X-Requested-With"],
     expose_headers=["Content-Disposition"],
 )
 

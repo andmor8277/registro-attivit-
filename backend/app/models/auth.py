@@ -13,6 +13,9 @@ class Utente(Base):
     # "account Google, nessuna password locale", questo flag significa "ha una password ma
     # e' temporanea e va sostituita prima di poter usare l'app"
     deve_cambiare_password = Column(Boolean, nullable=False, default=False, server_default=text("FALSE"))
+    # Revoca server-side dei JWT: incrementato a ogni logout, cambio password o reset password.
+    token_version = Column(Integer, nullable=False, default=1, server_default=text("1"))
+    is_active = Column(Boolean, nullable=False, default=True, server_default=text("TRUE"))
     is_admin = Column(Integer, default=0)
     is_super_admin = Column(Integer, default=0)
     nome = Column(String(100), nullable=False)

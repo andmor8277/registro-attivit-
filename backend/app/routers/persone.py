@@ -212,10 +212,27 @@ def create_persona(p: schemas.PersonaCreate, request: Request = None, db: Sessio
         data["tel_ragazzo"] = safe_encrypt(db, data["tel_ragazzo"])
     if data.get("tel_nonni"):
         data["tel_nonni"] = safe_encrypt(db, data["tel_nonni"])
+    if data.get("anamnesi"):
+        data["anamnesi"] = safe_encrypt(db, data["anamnesi"])
 
     persona = models.Persona(**data)
     db.add(persona); db.commit(); db.refresh(persona)
     return persona
+
+@router.put("/encryption-key")
+def update_encryption_key(
+    data: dict,
+    db: Session = Depends(get_db),
+    current_user: Utente = Depends(get_super_admin),
+    reencrypt: bool = False
+):
+    # H-03: disabilitata la rotazione in-memory via HTTP. Con --workers 4 aggiornava solo
+    # 1 worker su 4, si perdeva al riavvio e saltava tel_ragazzo/tel_nonni/anamnesi.
+    # La rotazione chiave va eseguita offline tramite script dedicato + riavvio coordinato.
+    raise HTTPException(
+        status_code=410,
+        detail="Rotazione chiave via HTTP disabilitata per sicurezza multi-worker: usare la procedura offline con riavvio coordinato.",
+    )
 
 @router.put("/{persona_id}")
 def update_persona(persona_id: int, p: schemas.PersonaCreate, db: Session = Depends(get_db), current_user: Utente = Depends(get_persona_staff)):
@@ -278,6 +295,8 @@ def update_persona(persona_id: int, p: schemas.PersonaCreate, db: Session = Depe
         data["tel_ragazzo"] = safe_encrypt(db, data["tel_ragazzo"])
     if data.get("tel_nonni"):
         data["tel_nonni"] = safe_encrypt(db, data["tel_nonni"])
+    if data.get("anamnesi"):
+        data["anamnesi"] = safe_encrypt(db, data["anamnesi"])
 
     for key, value in data.items():
         setattr(persona, key, value)
@@ -348,14 +367,18 @@ def genera_cf(data: dict, db: Session = Depends(get_db), current_user: Utente = 
 
 def decrypt_row(db: Session, row) -> dict:
     r = dict(row._mapping) if hasattr(row, '_mapping') else dict(row)
-    for field in ['codice_fiscale', 'tel_papa', 'tel_mamma', 'tel_ragazzo', 'tel_nonni']:
+    for field in ['codice_fiscale', 'tel_papa', 'tel_mamma', 'tel_ragazzo', 'tel_nonni', 'anamnesi']:
         if field in r and r[field]:
             r[field] = safe_decrypt(db, r.get(field))
     return r
 
 @router.get("/public/categoria/{categoria_id}")
-def get_public_categoria(categoria_id: int, db: Session = Depends(get_db)):
-    row = db.execute(text("SELECT id, nome, stagione FROM categorie WHERE id = :id"), {"id": categoria_id}).first()
+@limiter.limit("20/minute")
+def get_public_categoria(request: Request, categoria_id: int, db: Session = Depends(get_db)):
+    row = db.execute(
+        text("SELECT id, nome, stagione FROM categorie WHERE id = :id AND COALESCE(is_archiviata, 0) = 0"),
+        {"id": categoria_id},
+    ).first()
     if not row:
         raise HTTPException(status_code=404, detail="Categoria non trovata")
     return dict(row._mapping) if hasattr(row, '_mapping') else dict(row)
@@ -445,6 +468,8 @@ def update_public_persona_by_token(request: Request, token: str, p: schemas.Pers
         data["tel_papa"] = safe_encrypt(db, data["tel_papa"])
     if data.get("tel_mamma"):
         data["tel_mamma"] = safe_encrypt(db, data["tel_mamma"])
+    if data.get("anamnesi"):
+        data["anamnesi"] = safe_encrypt(db, data["anamnesi"])
     for key, value in data.items():
         setattr(persona, key, value)
     db.commit(); db.refresh(persona)
@@ -461,14 +486,21 @@ def create_public_persona(request: Request, p: schemas.PersonaCreate, db: Sessio
         raise HTTPException(status_code=400, detail="Nome e cognome sono obbligatori")
     if not data.get("categoria_id"):
         raise HTTPException(status_code=400, detail="Categoria_id è richiesto")
-    cat = db.execute(text("SELECT societa_id FROM categorie WHERE id = :id"), {"id": data["categoria_id"]}).first()
+    cat = db.execute(
+        text("SELECT societa_id, COALESCE(is_archiviata, 0) AS is_archiviata FROM categorie WHERE id = :id"),
+        {"id": data["categoria_id"]},
+    ).first()
     if not cat:
         raise HTTPException(status_code=400, detail="Categoria non trovata")
+    if cat.is_archiviata:
+        raise HTTPException(status_code=400, detail="Categoria archiviata: iscrizioni chiuse")
     data["societa_id"] = cat.societa_id
     if data.get("tel_papa"):
         data["tel_papa"] = safe_encrypt(db, data["tel_papa"])
     if data.get("tel_mamma"):
         data["tel_mamma"] = safe_encrypt(db, data["tel_mamma"])
+    if data.get("anamnesi"):
+        data["anamnesi"] = safe_encrypt(db, data["anamnesi"])
     persona = models.Persona(**data)
     persona.public_token = secrets.token_urlsafe(32)
     persona.public_token_scadenza = _adesso_utc() + timedelta(days=TOKEN_PUBBICO_GIORNI)
@@ -476,53 +508,3 @@ def create_public_persona(request: Request, p: schemas.PersonaCreate, db: Sessio
     # Il token torna subito: dopo la creazione il form continua a salvare con la PUT, che ormai
     # richiede il token. Senza restituirlo, il secondo salvataggio non avrebbe come autenticarsi.
     return {"id": persona.id, "token": persona.public_token, "ok": True}
-
-@router.put("/encryption-key")
-def update_encryption_key(
-    data: dict,
-    db: Session = Depends(get_db),
-    current_user: Utente = Depends(get_super_admin),
-    reencrypt: bool = False
-):
-    new_key = data.get("key")
-    old_key = data.get("old_key", encryption.ENCRYPTION_KEY)
-    if not new_key or not isinstance(new_key, str) or len(new_key) < 16:
-        raise HTTPException(status_code=400, detail="Chiave non valida (min 16 caratteri)")
-    
-    if reencrypt:
-        rows = db.execute(text("SELECT id, codice_fiscale, tel_papa, tel_mamma FROM persone")).fetchall()
-        updated = 0
-        for row in rows:
-            persona_id = row.id
-            old_cf = row.codice_fiscale
-            old_papa = row.tel_papa
-            old_mamma = row.tel_mamma
-
-            decrypted_cf = safe_decrypt_with_key(db, old_cf, old_key)
-            if not decrypted_cf:
-                decrypted_cf = safe_decrypt_with_key(db, old_cf, encryption.ENCRYPTION_KEY)
-
-            decrypted_papa = safe_decrypt_with_key(db, old_papa, old_key)
-            if not decrypted_papa:
-                decrypted_papa = safe_decrypt_with_key(db, old_papa, encryption.ENCRYPTION_KEY)
-
-            decrypted_mamma = safe_decrypt_with_key(db, old_mamma, old_key)
-            if not decrypted_mamma:
-                decrypted_mamma = safe_decrypt_with_key(db, old_mamma, encryption.ENCRYPTION_KEY)
-
-            if decrypted_cf or decrypted_papa or decrypted_mamma:
-                new_cf = safe_encrypt_with_key(db, decrypted_cf, new_key) if decrypted_cf else None
-                new_papa = safe_encrypt_with_key(db, decrypted_papa, new_key) if decrypted_papa else None
-                new_mamma = safe_encrypt_with_key(db, decrypted_mamma, new_key) if decrypted_mamma else None
-
-                db.execute(text(
-                    "UPDATE persone SET codice_fiscale = :cf, tel_papa = :papa, tel_mamma = :mamma WHERE id = :id"
-                ), {"cf": new_cf, "papa": new_papa, "mamma": new_mamma, "id": persona_id})
-                updated += 1
-
-        db.commit()
-        encryption.set_encryption_key(new_key)
-        return {"ok": True, "message": f"Chiave aggiornata e {updated} record ricifrati"}
-
-    encryption.set_encryption_key(new_key)
-    return {"ok": True, "message": "Chiave aggiornata"}

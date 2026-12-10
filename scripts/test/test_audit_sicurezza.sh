@@ -21,7 +21,9 @@ cleanup() {
      DELETE FROM valutazioni WHERE note='TestAuditVal';
      DELETE FROM presenze_allenatori WHERE utente_id IN (SELECT id FROM utenti WHERE username LIKE 'testaudit%');
      DELETE FROM utente_categorie WHERE utente_id IN (SELECT id FROM utenti WHERE username LIKE 'testaudit%');
+     DELETE FROM openday WHERE cognome='TESTAUDIT';
      DELETE FROM persone WHERE cognome='TESTAUDIT';
+     DELETE FROM categorie WHERE nome='TestAuditArchiviata';
      DELETE FROM login_bloccaggi WHERE chiave LIKE 'testaudit%';
      DELETE FROM utenti WHERE username LIKE 'testaudit%';" >/dev/null 2>&1 || true
 }
@@ -141,6 +143,51 @@ ck "M-05 upload RIFF/WAVE mascherato da .webp rifiutato -> 400" "$CODE" "400"
 
 PORT8000=$($SSH "ss -tln | grep -E '(\*|0\.0\.0\.0):8000 '" || true)
 ck "C-03 porta 8000 backend non esposta su 0.0.0.0 (solo loopback)" "$PORT8000" ""
+
+echo "=== Pacchetto 2: H-03 (AES-GCM, anamnesi, openday, encryption-key), M-01, M-03 ==="
+# H-03: cifratura AES-256-GCM non deterministica su anamnesi e codice_fiscale
+ANAM_A=$(curl -s -X PUT "$D/persone/$P1" -H "Authorization: Bearer $T_A1" -H "Content-Type: application/json" \
+  -d '{"nome":"AuditUno","cognome":"TESTAUDIT","anamnesi":"Allergia polline test"}')
+RAW_A1=$(q "SELECT anamnesi FROM persone WHERE id=$P1")
+ck "H-03 anamnesi cifrata in DB con prefisso GCM1 (47434d31)" "${RAW_A1:0:8}" "47434d31"
+curl -s -o /dev/null -X PUT "$D/persone/$P1" -H "Authorization: Bearer $T_A1" -H "Content-Type: application/json" \
+  -d '{"nome":"AuditUno","cognome":"TESTAUDIT","anamnesi":"Allergia polline test"}'
+RAW_A2=$(q "SELECT anamnesi FROM persone WHERE id=$P1")
+ck "H-03 AES-GCM non deterministico (stesso testo -> ciphertext diverso)" "$([ "$RAW_A1" != "$RAW_A2" ] && echo si || echo no)" "si"
+DEC_ANAM=$(curl -s "$D/persone/?categoria_id=$CAT1" -H "Authorization: Bearer $T_A1" | python3 -c "import sys,json; rows=[r for r in json.load(sys.stdin) if r['id']==$P1]; print(rows[0].get('anamnesi','') if rows else '')" 2>/dev/null)
+ck "H-03 GET persone decifra correttamente anamnesi GCM1" "$DEC_ANAM" "Allergia polline test"
+
+# H-03: openday tel_papa cifrato in DB e decifrato in lettura
+OD_ID=$(curl -s -X POST "$D/openday/" -H "Authorization: Bearer $T_A1" -H "Content-Type: application/json" \
+  -d '{"nome":"Test","cognome":"TESTAUDIT","data_nascita":"2015-05-05","tel_papa":"3331234567"}' | python3 -c "import sys,json;print(json.load(sys.stdin).get('id',''))" 2>/dev/null)
+RAW_OD=$(q "SELECT tel_papa FROM openday WHERE id=${OD_ID:-0}")
+ck "H-03 openday tel_papa cifrato in DB con prefisso GCM1" "${RAW_OD:0:8}" "47434d31"
+DEC_OD=$(curl -s "$D/openday/" -H "Authorization: Bearer $T_A1" | python3 -c "import sys,json; rows=[r for r in json.load(sys.stdin) if r['id']==${OD_ID:-0}]; print(rows[0].get('tel_papa','') if rows else '')" 2>/dev/null)
+ck "H-03 GET openday decifra correttamente tel_papa" "$DEC_OD" "3331234567"
+
+# H-03: rotazione chiave in-memory disabilitata -> 410 (solo super_admin ha accesso)
+q "UPDATE utenti SET is_super_admin=1 WHERE username='testaudit_admin1'" >/dev/null
+T_SA=$(tok testaudit_admin1)
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$D/persone/encryption-key" -H "Authorization: Bearer $T_SA" -H "Content-Type: application/json" -d '{"key":"1234567890123456"}')
+ck "H-03 PUT /persone/encryption-key disabilitato -> 410" "$CODE" "410"
+q "UPDATE utenti SET is_super_admin=0 WHERE username='testaudit_admin1'" >/dev/null
+
+# M-03: categoria archiviata bloccata sugli endpoint pubblici
+CAT_ARCH=$(q "INSERT INTO categorie (societa_id,nome,anno,stagione,is_archiviata) VALUES (1,'TestAuditArchiviata',2010,2020,1) RETURNING id" | head -1)
+CODE=$(curl -s -o /dev/null -w '%{http_code}' "$D/persone/public/categoria/$CAT_ARCH")
+ck "M-03 GET public/categoria archiviata -> 404" "$CODE" "404"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$D/persone/public/" -H "Content-Type: application/json" \
+  -d "{\"nome\":\"Spam\",\"cognome\":\"TESTAUDIT\",\"categoria_id\":$CAT_ARCH}")
+ck "M-03 POST persone/public su categoria archiviata -> 400" "$CODE" "400"
+
+# M-01: is_active=FALSE blocca immediatamente un JWT valido + logout revoca il token
+q "UPDATE utenti SET is_active=FALSE WHERE username='testaudit_dir1'" >/dev/null
+CODE=$(curl -s -o /dev/null -w '%{http_code}' "$D/auth/me" -H "Authorization: Bearer $T_D1")
+ck "M-01 utente disattivato (is_active=FALSE) bloccato -> 401" "$CODE" "401"
+q "UPDATE utenti SET is_active=TRUE WHERE username='testaudit_dir1'" >/dev/null
+curl -s -o /dev/null -X POST "$D/auth/logout" -H "Authorization: Bearer $T_D1"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' "$D/auth/me" -H "Authorization: Bearer $T_D1")
+ck "M-01 JWT revocato dopo POST /auth/logout -> 401" "$CODE" "401"
 
 echo
 echo "  $pass passati, $fail falliti"
