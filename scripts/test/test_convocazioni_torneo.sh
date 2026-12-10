@@ -81,7 +81,7 @@ SOC_ALTRA=2
 
 echo "--- preparazione ---"
 PW=$(openssl rand -hex 12)
-HASH=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
+HASH=$($SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
 [ -z "$HASH" ] && { echo "  FAIL prerequisito: impossibile generare l'hash bcrypt: il test non puo' misurare niente"; echo "  0 passati, 1 falliti (prerequisiti)"; exit 1; }
 
 # Pulizia iniziale con gli STESSI pattern di quella finale: un residuo di un run interrotto falserebbe

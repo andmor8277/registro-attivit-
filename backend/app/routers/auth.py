@@ -4,7 +4,8 @@ from fastapi.responses import RedirectResponse, JSONResponse, HTMLResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_, func
 from sqlalchemy.exc import IntegrityError
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError as JWTError
 from datetime import datetime, timedelta, date, timezone
 from pydantic import BaseModel
 from typing import Optional, List
@@ -17,7 +18,6 @@ from ..core.security import (
     SECRET_KEY,
     ALGORITHM,
     ACCESS_TOKEN_EXPIRE_MINUTES,
-    pwd_context,
     verify_password,
     hash_password,
     validate_password,

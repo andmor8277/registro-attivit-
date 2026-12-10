@@ -42,8 +42,8 @@ hashof() { printf '%s' "$1" | sha256sum | cut -c1-16; }
 echo "--- preparazione: admin e utente da resettare ---"
 AM="testrot_admin@x.local"; VM="testrot_vittima@x.local"
 PWAM="Rot-Admin-$(openssl rand -hex 6)"; PWVM="Rot-Vittima-$(openssl rand -hex 6)"
-HAM=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$PWAM'))\"" 2>/dev/null | tr -d '\r' | tail -1)
-HVM=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$PWVM'))\"" 2>/dev/null | tr -d '\r' | tail -1)
+HAM=$($SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$PWAM'))\"" 2>/dev/null | tr -d '\r' | tail -1)
+HVM=$($SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$PWVM'))\"" 2>/dev/null | tr -d '\r' | tail -1)
 [ -z "$HAM" ] || [ -z "$HVM" ] && { echo "  impossibile generare gli hash"; exit 1; }
 q "DELETE FROM utenti WHERE username IN ('$AM','$VM');
    INSERT INTO utenti (username,password_hash,societa_id,is_admin,is_super_admin,ruolo)

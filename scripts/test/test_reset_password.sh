@@ -52,7 +52,7 @@ loginraw() {
   done
   echo ""
 }
-hash() { $SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$1'))\"" 2>/dev/null | tr -d '\r' | tail -1; }
+hash() { $SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$1'))\"" 2>/dev/null | tr -d '\r' | tail -1; }
 json() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
 
 U_ADM="testpw_admin@x.local"

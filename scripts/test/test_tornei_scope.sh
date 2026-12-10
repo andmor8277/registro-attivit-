@@ -104,7 +104,7 @@ U=testscope
 
 echo "--- preparazione (solo oggetti di prova) ---"
 PW=$(openssl rand -hex 12)
-HASH=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
+HASH=$($SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
 [ -z "$HASH" ] && { echo "  FAIL impossibile generare l'hash nel container: senza utenti di prova non"
                      echo "       parte nessuna asserzione"; echo "  0 passati, 1 falliti (prerequisiti)"; exit 1; }
 

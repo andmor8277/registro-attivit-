@@ -77,7 +77,7 @@ ck "  e non ha categorie iscritte (e' un orfano vero, non un torneo a meta')" \
 # torneo. La guardia sta in `_valida`, e qui si misura che ci sia ancora
 D=http://192.168.178.133:3000/api
 PW=$(openssl rand -hex 12)
-HASH=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
+HASH=$($SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
 q "INSERT INTO utenti (username,password_hash,societa_id,is_admin,is_super_admin,ruolo)
    VALUES ('migcat_adm','$HASH',1,1,0,NULL);" >/dev/null
 # Il limiter di /auth/token e' 10/minute PER WORKER: senza ritento il login diventa un 401 e il 400 che

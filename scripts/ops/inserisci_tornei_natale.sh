@@ -131,7 +131,7 @@ echo "=== 3. admin temporaneo + API ==="
 # alla fine, trap su EXIT: un admin con password nota lasciato su PROD e' un danno ben piu' grande di
 # un `creato_da` orfano (quella colonna non ha FK, il numero sopravvive all'utente).
 PW=$(openssl rand -hex 12)
-HASH=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$PW'))\"" 2>/dev/null | tr -d '\r')
+HASH=$($SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$PW'))\"" 2>/dev/null | tr -d '\r')
 [ -z "$HASH" ] && abort "impossibile generare l'hash nel container backend"
 
 pulisci_utente() {

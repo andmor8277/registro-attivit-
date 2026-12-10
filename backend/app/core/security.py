@@ -4,10 +4,11 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+import bcrypt
+import jwt
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import OAuth2PasswordBearer
-from jose import JWTError, jwt
-from passlib.context import CryptContext
+from jwt import PyJWTError as JWTError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -32,21 +33,30 @@ ACCESS_TOKEN_EXPIRE_MINUTES = int(os.environ.get("ACCESS_TOKEN_EXPIRE_MINUTES", 
 # cookie SameSite=Lax non viaggerebbe mai su quelle richieste.
 COOKIE_SESSIONE = "thof_session"
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
 
 def verify_password(plain, hashed):
-    return pwd_context.verify(plain, hashed)
+    if not plain or not hashed:
+        return False
+    try:
+        return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+    except (ValueError, TypeError):
+        return False
 
 
 def hash_password(password):
-    return pwd_context.hash(password)
+    pw_bytes = password.encode("utf-8")
+    if len(pw_bytes) > 72:
+        raise HTTPException(status_code=400, detail="La password non può superare i 72 caratteri")
+    return bcrypt.hashpw(pw_bytes, bcrypt.gensalt(rounds=12)).decode("utf-8")
 
 
 def validate_password(password: str):
     if len(password) < 8:
         raise HTTPException(status_code=400, detail="La password deve avere almeno 8 caratteri")
+    if len(password.encode("utf-8")) > 72:
+        raise HTTPException(status_code=400, detail="La password non può superare i 72 caratteri")
     if not re.search(r'[A-Z]', password):
         raise HTTPException(status_code=400, detail="La password deve contenere almeno un carattere maiuscolo")
     if not re.search(r'[a-z]', password):

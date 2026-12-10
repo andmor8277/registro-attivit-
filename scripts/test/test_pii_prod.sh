@@ -19,7 +19,7 @@ print('(nessun giocatore)' if not isinstance(d,list) else ('null' if v is None e
 
 echo "--- preparazione (solo oggetti di prova) ---"
 PW=$(openssl rand -hex 12)
-HASH=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
+HASH=$($SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
 [ -z "$HASH" ] && { echo "  impossibile generare l'hash"; exit 1; }
 q "DELETE FROM liste_torneo_giocatori WHERE lista_id IN (SELECT id FROM liste_torneo WHERE nome='__test_pii__');
    DELETE FROM liste_torneo WHERE nome='__test_pii__';

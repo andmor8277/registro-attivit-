@@ -45,7 +45,7 @@ if [ "$N_CIFRATI" -lt 10 ]; then
 fi
 
 PW=$(openssl rand -hex 12)
-HASH=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
+HASH=$($SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
 if [ -z "$HASH" ]; then echo "  FAIL impossibile generare l'hash, il test si ferma"; echo; echo "  $pass passati, $((fail+1)) falliti"; exit 1; fi
 q "DELETE FROM utenti WHERE username LIKE 'testcf%';
    DELETE FROM login_bloccaggi WHERE chiave LIKE 'testcf%';" >/dev/null

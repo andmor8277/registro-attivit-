@@ -29,7 +29,7 @@ print('(non presente)' if not r else 'VALORE')" 2>/dev/null; }
 
 echo "--- preparazione (solo oggetti di prova) ---"
 PW=$(openssl rand -hex 12)
-HASH=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
+HASH=$($SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
 [ -z "$HASH" ] && { echo "  impossibile generare l'hash"; exit 1; }
 
 q "DELETE FROM infortuni WHERE tipo_infortunio='__test_pii__tipo';

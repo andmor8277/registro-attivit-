@@ -12,7 +12,7 @@ codice() { curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST "$D/regi
 
 echo "--- preparazione: solo oggetti di prova, mai dati reali ---"
 PW=$(openssl rand -hex 12)
-HASH=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
+HASH=$($SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
 [ -z "$HASH" ] && { echo "  impossibile generare l'hash"; exit 1; }
 
 GRUPPO_PORT=$(q "SELECT g.id FROM gruppi g JOIN categorie c ON c.id=g.categoria_id WHERE c.societa_id=1 AND lower(g.nome)='portieri' LIMIT 1")

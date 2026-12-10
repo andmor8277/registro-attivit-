@@ -40,7 +40,7 @@ login_ipfisso_cod() { login_ipfisso "$1" "$2" "$3" | cut -d'|' -f1; }
 
 echo "--- preparazione ---"
 PW="S3greta-$(openssl rand -hex 6)"
-HASH=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
+HASH=$($SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
 [ -z "$HASH" ] && { echo "  impossibile generare l'hash"; exit 1; }
 U1="testlock@example.com"; U2="testlibero@example.com"; U3="testmix@example.com"
 q "DELETE FROM login_bloccaggi WHERE chiave LIKE 'testlock%' OR chiave LIKE 'testlibero%' OR chiave LIKE 'testmix%' OR chiave LIKE 'vecchio%' OR chiave='nonesiste@example.com';

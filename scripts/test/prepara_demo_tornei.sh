@@ -33,7 +33,7 @@ if [ "${1:-}" = "--pulisci" ]; then pulisci; exit 0; fi
 
 pulisci
 PW=$(openssl rand -hex 12)
-HASH=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
+HASH=$($SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
 [ -z "$HASH" ] && { echo "hash fallito"; exit 1; }
 # utente demo: admin della societa' 1, serve solo per aprire la pagina col browser headless
 q "INSERT INTO utenti (username,password_hash,societa_id,is_admin,is_super_admin,ruolo)

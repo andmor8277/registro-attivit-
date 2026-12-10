@@ -128,7 +128,7 @@ T_ADMIN="$(login "$U_ADMIN" "$PW")"
 [ -n "$T_MISTER" ] && [ -n "$T_ADMIN" ] || { echo "FAIL: login di prova non riuscito"; exit 1; }
 
 # A1: alg=none — header senza firma; se la lib accettasse alg none l'attacco e'
-# totale. jose e' chiamato con algorithms=[HS256]: deve rifiutare.
+# totale. PyJWT e' chiamato con algorithms=[HS256]: deve rifiutare.
 NONE="$(python3 - "$T_MISTER" <<'PY'
 import base64, json, sys
 b64 = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b'=').decode()
@@ -143,7 +143,7 @@ ck "A1 alg=none rifiutato -> 401" \
 # si firma token da super_admin. La chiave vera e' random: 'secret' non deve valere.
 cat > $TMP/pen_weak.py <<'PY'
 import sys
-from jose import jwt
+import jwt
 mister, pw = sys.argv[1], sys.argv[2]
 print(jwt.encode({'sub': mister, 'is_admin': 1, 'is_super_admin': 1, 'societa_id': 1, 'exp': 9999999999}, 'secret', algorithm='HS256'))
 PY
@@ -154,7 +154,7 @@ ck "A2 token firmato con segreto debole rifiutato -> 401" \
 # A3: token scaduto ma con firma VERA — la scadenza deve valere anche cosi'.
 cat > $TMP/pen_expired.py <<'PY'
 import sys
-from jose import jwt
+import jwt
 from datetime import datetime, timedelta, timezone
 mister, key = sys.argv[1], sys.argv[2]
 print(jwt.encode({'sub': mister, 'is_admin': 0, 'societa_id': 1, 'exp': datetime.now(timezone.utc) - timedelta(hours=1)}, key, algorithm='HS256'))

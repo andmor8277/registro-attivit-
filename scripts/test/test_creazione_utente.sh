@@ -19,7 +19,7 @@ pass=0; fail=0
 ck() { if [ "$2" = "$3" ]; then pass=$((pass+1)); echo "  ok   $1"; else fail=$((fail+1)); echo "  FAIL $1 -> '$2' (atteso '$3')"; fi }
 q() { $SSH "docker exec -i \$(docker ps -qf name=db) psql -U registro_user -d registro -tA -f -" <<< "$1" | tr -d '\r'; }
 cod() { curl -s -o /dev/null -w '%{http_code}' --max-time 25 "$@"; }
-hash() { $SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$1'))\"" 2>/dev/null | tr -d '\r' | tail -1; }
+hash() { $SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$1'))\"" 2>/dev/null | tr -d '\r' | tail -1; }
 
 # --data-urlencode perche' le password generate contengono &, % e #; il retry sul 429 perche'
 # /auth/token ha @limiter.limit("10/minute") e senza di esso un limite di frequenza si

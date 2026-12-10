@@ -31,7 +31,7 @@ trap cleanup EXIT
 cleanup
 
 PW="TestAudit#2026!"
-HASH=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
+HASH=$($SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$PW'))\"" 2>/dev/null | tr -d '\r' | tail -1)
 [ -z "$HASH" ] && { echo "  impossibile generare hash"; exit 1; }
 
 SOC2=$(q "SELECT id FROM societa WHERE id <> 1 ORDER BY id LIMIT 1")
@@ -188,6 +188,15 @@ q "UPDATE utenti SET is_active=TRUE WHERE username='testaudit_dir1'" >/dev/null
 curl -s -o /dev/null -X POST "$D/auth/logout" -H "Authorization: Bearer $T_D1"
 CODE=$(curl -s -o /dev/null -w '%{http_code}' "$D/auth/me" -H "Authorization: Bearer $T_D1")
 ck "M-01 JWT revocato dopo POST /auth/logout -> 401" "$CODE" "401"
+
+# M-05: python-jose e passlib rimossi, PyJWT + bcrypt diretti attivi
+DEPS_OK=$($SSH "docker exec $BE python -c \"
+import importlib.util, jwt, bcrypt
+assert importlib.util.find_spec('jose') is None, 'jose ancora presente'
+assert importlib.util.find_spec('passlib') is None, 'passlib ancora presente'
+print('OK')
+\"" 2>/dev/null | tr -d '\r')
+ck "M-05 PyJWT+bcrypt attivi senza python-jose ne' passlib" "$DEPS_OK" "OK"
 
 echo
 echo "  $pass passati, $fail falliti"

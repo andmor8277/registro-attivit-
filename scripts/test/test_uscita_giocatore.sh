@@ -138,7 +138,7 @@ declare -A PW TOK
 for U in test_usc_adm test_usc_mister test_usc_seg; do
   P=$(openssl rand -hex 9)'aA1'
   PW[$U]=$P
-  H=$($SSH "docker exec $BE python -c \"from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('$P'))\"" 2>/dev/null | tr -d '\r' | tail -1)
+  H=$($SSH "docker exec $BE python -c \"from app.core.security import hash_password; print(hash_password('$P'))\"" 2>/dev/null | tr -d '\r' | tail -1)
   [ -n "$H" ] || { echo "  FAIL hash bcrypt per $U: nessun login sara' possibile"; echo "  0 passati, 1 falliti (prerequisiti)"; exit 1; }
   RUOLO=admin; [ "$U" = "test_usc_mister" ] && RUOLO=mister; [ "$U" = "test_usc_seg" ] && RUOLO=segreteria
   ADM=1; [ "$U" != "test_usc_adm" ] && ADM=0
