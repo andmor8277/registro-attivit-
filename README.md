@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.26.1**.
+La versione attuale è **v7.26.2**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -114,6 +114,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.26.2 (2026-12-10)
+
+- Sicurezza: hardening completo da audit (isolamento multi-tenant, RBAC, revoca JWT server-side, cifratura AES-256-GCM, PyJWT+bcrypt, CORS PROD, porta 8000 loopback, postMessage origin)
 ### 🎉 Novità v7.26.1 (2026-12-10)
 
 - Sicurezza: security headers (X-Frame-Options, X-Content-Type-Options, X-XSS-Protection) su tutte le pagine — nginx non li eredita nei location con add_header propri, le pagine SPA ne erano prive; aggiunta la batteria di penetration test (45 asserzioni)

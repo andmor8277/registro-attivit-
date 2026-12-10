@@ -504,3 +504,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Sicurezza: security headers (X-Frame-Options, X-Content-Type-Options, X-XSS-Protection) su tutte le pagine — nginx non li eredita nei location con add_header propri, le pagine SPA ne erano prive; aggiunta la batteria di penetration test (45 asserzioni)
+
+## [7.26.2] - 2026-12-10
+
+### Added
+- Sicurezza: hardening completo da audit (isolamento multi-tenant, RBAC, revoca JWT server-side, cifratura AES-256-GCM, PyJWT+bcrypt, CORS PROD, porta 8000 loopback, postMessage origin)
