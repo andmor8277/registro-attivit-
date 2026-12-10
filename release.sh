@@ -33,6 +33,10 @@ calculate_version() {
     
     if [ "$release_type" = "major" ]; then
         echo "$((major + 1)).0.0"
+    elif [ "$release_type" = "patch" ]; then
+        # Le patch esistono: fix senza funzioni nuove (es. v7.26.1, solo security
+        # header). Senza questo ramo release.sh saltava sempre al minor successivo.
+        echo "$major.$minor.$((patch + 1))"
     else
         echo "$major.$((minor + 1)).0"
     fi

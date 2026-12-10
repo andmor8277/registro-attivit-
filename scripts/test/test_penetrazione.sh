@@ -78,7 +78,7 @@ db.query(Utente).filter(Utente.username.like('testpen%')).delete(synchronize_ses
 # lascerebbe nel DB per sempre (succeduto davvero: 7 persone di prova perse).
 db.query(Persona).filter(Persona.cognome.ilike('__testpen_%')).delete(synchronize_session=False)
 db.query(Societa).filter(Societa.nome == soc2nome).delete(synchronize_session=False)
-db.execute(text("DELETE FROM login_bloccaggi WHERE chiave LIKE 'testpen%'"))
+db.execute(text("DELETE FROM login_bloccaggi WHERE chiave LIKE 'testpen%' OR chiave LIKE '%drop table%'"))
 s2 = Societa(nome=soc2nome); db.add(s2); db.flush()
 vittima = Persona(societa_id=s2.id, nome='Vittima', cognome='__testpen_vittima__')
 db.add(vittima)
@@ -106,7 +106,7 @@ db = SessionLocal()
 db.query(Utente).filter(Utente.username.like('testpen%')).delete(synchronize_session=False)
 db.query(Persona).filter(Persona.cognome.ilike('__testpen_%')).delete(synchronize_session=False)
 db.query(Societa).filter(Societa.nome == '__testpen_societa__').delete(synchronize_session=False)
-db.execute(text("DELETE FROM login_bloccaggi WHERE chiave LIKE 'testpen%'"))
+db.execute(text("DELETE FROM login_bloccaggi WHERE chiave LIKE 'testpen%' OR chiave LIKE '%drop table%'"))
 db.commit(); db.close()
 print('pulito')
 PY
