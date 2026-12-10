@@ -75,6 +75,11 @@ def update_valutazione(id: int, data: ValutazioneCreate, db: Session = Depends(g
 @router.post("/")
 def create_valutazione(data: ValutazioneCreate, db: Session = Depends(get_db), user=Depends(get_current_user)):
     check_categoria_societa(db, data.categoria_id, user)
+    persona = db.query(Persona).filter(Persona.id == data.persona_id).first()
+    if not persona:
+        raise HTTPException(status_code=404, detail="Persona non trovata")
+    if not user.is_super_admin:
+        check_societa(user, persona.societa_id)
     v = Valutazione(
         persona_id=data.persona_id,
         categoria_id=data.categoria_id,

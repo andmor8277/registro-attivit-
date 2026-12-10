@@ -36,13 +36,16 @@ def get_gruppi(categoria_id: Optional[int] = None, societa_id: Optional[int] = Q
     query = db.query(Gruppo)
     if categoria_id:
         cat_row = db.execute(text("SELECT is_portieri, societa_id FROM categorie WHERE id = :id"), {"id": categoria_id}).first()
-        if cat_row:
-            if cat_row.societa_id:
-                sid = cat_row.societa_id
-            if cat_row.is_portieri == 1:
-                query = query.filter(func.lower(Gruppo.nome) == "portieri")
-            else:
-                query = query.filter(Gruppo.categoria_id == categoria_id)
+        if not cat_row:
+            return []
+        if sid and cat_row.societa_id != sid:
+            raise HTTPException(status_code=403, detail="Non autorizzato su questa categoria")
+        if not sid and cat_row.societa_id:
+            sid = cat_row.societa_id
+        if cat_row.is_portieri == 1:
+            query = query.filter(func.lower(Gruppo.nome) == "portieri")
+        else:
+            query = query.filter(Gruppo.categoria_id == categoria_id)
     if sid:
         query = query.filter(Gruppo.societa_id == sid)
     return query.order_by(Gruppo.nome).all()
@@ -50,6 +53,12 @@ def get_gruppi(categoria_id: Optional[int] = None, societa_id: Optional[int] = Q
 @router.post("/", response_model=GruppoOut)
 def create_gruppo(data: GruppoIn, request: Request = None, db: Session = Depends(get_db), current_user: Utente = Depends(get_persona_staff)):
     societa_id = resolve_tenant_societa_id(current_user, data.societa_id, request, categoria_id=data.categoria_id, db=db)
+    if data.categoria_id and not current_user.is_super_admin:
+        cat_row = db.execute(text("SELECT societa_id FROM categorie WHERE id = :id"), {"id": data.categoria_id}).first()
+        if not cat_row:
+            raise HTTPException(status_code=404, detail="Categoria non trovata")
+        if cat_row.societa_id != societa_id:
+            raise HTTPException(status_code=403, detail="Non autorizzato su questa categoria")
     # Auto-generate nome if not provided
     if not data.nome:
         existing = db.query(Gruppo).filter(

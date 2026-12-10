@@ -108,8 +108,8 @@ def _verifica_non_bloccato(db, username):
     if not riga:
         return
 
-    if riga.bloccato_sino and riga.bloccato_sino > _adesso():
-        secondi = int((riga.bloccato_sino - _adesso()).total_seconds())
+    if riga.bloccato_sino and _naif(riga.bloccato_sino) > _adesso():
+        secondi = int((_naif(riga.bloccato_sino) - _adesso()).total_seconds())
         minuti = max(1, (secondi + 59) // 60)
         raise HTTPException(
             status_code=429,
@@ -139,34 +139,47 @@ def _registra_tentativo_fallito(db, username):
     chiave = chiave_login(username)
     ora = _adesso()
     inizio_finestra = ora - timedelta(minutes=FINESTRA_MINUTI)
+    scadenza_blocco = ora + timedelta(minutes=BLOCCO_MINUTI)
 
-    riga = db.execute(
-        text("SELECT tentativi, primo_tentativo FROM login_bloccaggi WHERE chiave = :k"),
-        {"k": chiave}
-    ).first()
-
-    if riga is None or riga.primo_tentativo is None or _naif(riga.primo_tentativo) < _naif(inizio_finestra):
-        # primo tentativo della finestra, o quella precedente e' troppo vecchia: si riparte da 1
-        db.execute(
-            text("""
-                INSERT INTO login_bloccaggi (chiave, tentativi, primo_tentativo, ultimo_tentativo, bloccato_sino)
-                VALUES (:k, 1, :ora, :ora, NULL)
-                ON CONFLICT (chiave) DO UPDATE
-                   SET tentativi = 1, primo_tentativo = :ora, ultimo_tentativo = :ora, bloccato_sino = NULL
-            """),
-            {"k": chiave, "ora": ora}
-        )
-    else:
-        n = (riga.tentativi or 0) + 1
-        bloccato = ora + timedelta(minutes=BLOCCO_MINUTI) if n >= MAX_TENTATIVI else None
-        db.execute(
-            text("""
-                UPDATE login_bloccaggi
-                   SET tentativi = :n, ultimo_tentativo = :ora, bloccato_sino = :b
-                 WHERE chiave = :k
-            """),
-            {"n": n, "ora": ora, "b": bloccato, "k": chiave}
-        )
+    # Aggiornamento atomico (niente TOCTOU sotto richieste concorrenti): se la finestra e' scaduta
+    # riparte da 1, altrimenti incrementa e imposta bloccato_sino al raggiungimento della soglia.
+    db.execute(
+        text("""
+            INSERT INTO login_bloccaggi (chiave, tentativi, primo_tentativo, ultimo_tentativo, bloccato_sino)
+            VALUES (:k, 1, :ora, :ora, CASE WHEN :max_t <= 1 THEN :blocco ELSE NULL END)
+            ON CONFLICT (chiave) DO UPDATE
+               SET tentativi = CASE
+                       WHEN login_bloccaggi.primo_tentativo IS NULL
+                            OR login_bloccaggi.primo_tentativo < :inizio_finestra
+                       THEN 1
+                       ELSE COALESCE(login_bloccaggi.tentativi, 0) + 1
+                   END,
+                   primo_tentativo = CASE
+                       WHEN login_bloccaggi.primo_tentativo IS NULL
+                            OR login_bloccaggi.primo_tentativo < :inizio_finestra
+                       THEN :ora
+                       ELSE login_bloccaggi.primo_tentativo
+                   END,
+                   ultimo_tentativo = :ora,
+                   bloccato_sino = CASE
+                       WHEN (CASE
+                               WHEN login_bloccaggi.primo_tentativo IS NULL
+                                    OR login_bloccaggi.primo_tentativo < :inizio_finestra
+                               THEN 1
+                               ELSE COALESCE(login_bloccaggi.tentativi, 0) + 1
+                             END) >= :max_t
+                       THEN :blocco
+                       ELSE NULL
+                   END
+        """),
+        {
+            "k": chiave,
+            "ora": ora,
+            "inizio_finestra": inizio_finestra,
+            "max_t": MAX_TENTATIVI,
+            "blocco": scadenza_blocco,
+        },
+    )
     _pulisci_vecchie(db)
     db.commit()
 

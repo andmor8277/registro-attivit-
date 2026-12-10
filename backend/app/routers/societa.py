@@ -37,11 +37,17 @@ class SocietaOut(BaseModel):
         from_attributes = True
 
 @router.get("/", response_model=list[SocietaOut])
-def lista_societa(db: Session = Depends(get_db)):
-    return db.query(Societa).all()
+def lista_societa(db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    if current_user.is_super_admin:
+        return db.query(Societa).all()
+    if not current_user.societa_id:
+        return []
+    return db.query(Societa).filter(Societa.id == current_user.societa_id).all()
 
 @router.get("/{sid}", response_model=SocietaOut)
-def get_societa(sid: int, db: Session = Depends(get_db)):
+def get_societa(sid: int, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    if not current_user.is_super_admin and current_user.societa_id != sid:
+        raise HTTPException(status_code=403, detail="Non autorizzato a visualizzare questa società")
     s = db.query(Societa).filter(Societa.id == sid).first()
     if not s:
         raise HTTPException(status_code=404, detail="Società non trovata")
@@ -87,6 +93,8 @@ async def upload_file(tipo: str, file: UploadFile = File(...), current_user=Depe
         raise HTTPException(status_code=400, detail="Tipo file non valido")
 
     # Validate file extension
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Nome file mancante")
     ext = Path(file.filename).suffix.lower().lstrip(".")
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=400, detail="Tipo file non consentito. Sono ammessi solo: jpg, jpeg, png, gif, webp")
@@ -109,9 +117,7 @@ async def upload_file(tipo: str, file: UploadFile = File(...), current_user=Depe
         mime_type = "image/png"
     elif content[:6] == b'GIF87a' or content[:6] == b'GIF89a':
         mime_type = "image/gif"
-    elif content[:4] == b'\x00\x00\x01\x00' or content[:12] == b'\x52\x49\x46\x46\x00\x00\x00\x00\x57\x45\x42\x50':
-        mime_type = "image/webp"
-    elif content[:4] in (b'RIFF', b'WEBP'):
+    elif len(content) >= 12 and content[:4] == b'RIFF' and content[8:12] == b'WEBP':
         mime_type = "image/webp"
 
     if mime_type not in ALLOWED_MIME_TYPES:

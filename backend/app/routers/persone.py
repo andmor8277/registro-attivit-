@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from .. import models, schemas
 from ..database import get_db
 from ..routers.auth import get_current_user, get_super_admin
-from ..core.security import get_persona_staff, get_persona_admin
+from ..core.security import get_persona_staff, get_persona_admin, check_societa
 from ..models import Utente, UtenteCategoria
 from ..rate_limit import limiter
 from ..utils.codice_fiscale import genera_codice_fiscale
@@ -157,14 +157,45 @@ def get_persone(
 
     return results
 
+FINANCIAL_FIELDS = frozenset([
+    'totale_da_pagare', 'rata_iscrizione', 'rata1', 'rata2', 'rata3', 'rata4', 'rata_saldo',
+    'pagamenti_in_regola', 'ricevuta_preiscrizione', 'ricevuta_iscrizione', 'ricevuta_saldo',
+])
+
+
+def _valida_refs_tenant(db: Session, societa_id: Optional[int], categoria_id: Optional[int], gruppo_id: Optional[int]):
+    if not societa_id:
+        return
+    if categoria_id is not None:
+        cat = db.execute(text("SELECT societa_id FROM categorie WHERE id = :id"), {"id": categoria_id}).first()
+        if not cat:
+            raise HTTPException(status_code=404, detail="Categoria non trovata")
+        if cat.societa_id != societa_id:
+            raise HTTPException(status_code=403, detail="Non autorizzato su questa categoria")
+    if gruppo_id is not None:
+        grp = db.execute(text("SELECT societa_id FROM gruppi WHERE id = :id"), {"id": gruppo_id}).first()
+        if not grp:
+            raise HTTPException(status_code=404, detail="Gruppo non trovato")
+        if grp.societa_id != societa_id:
+            raise HTTPException(status_code=403, detail="Non autorizzato su questo gruppo")
+
+
 @router.post("/")
 def create_persona(p: schemas.PersonaCreate, request: Request = None, db: Session = Depends(get_db), current_user: Utente = Depends(get_persona_staff)):
     societa_id = resolve_tenant_societa_id(current_user, getattr(p, 'societa_id', None), request, categoria_id=p.categoria_id, db=db)
     data = p.model_dump()
+    is_segreteria = current_user.is_admin or current_user.is_super_admin or current_user.ruolo == 'segreteria'
     # Nessun ragazzo nasce gia' uscito, e comunque non lo scrive un mister: stesso gate della
     # PUT, perche' `POST /persone/` e' aperto agli stessi quattro ruoli.
-    if data.get("data_uscita") and not (current_user.is_admin or current_user.is_super_admin or current_user.ruolo == 'segreteria'):
+    if data.get("data_uscita") and not is_segreteria:
         raise HTTPException(status_code=403, detail="Solo la segreteria puo' registrare una data uscita")
+    if not current_user.is_super_admin:
+        _valida_refs_tenant(db, societa_id, data.get("categoria_id"), data.get("gruppo_id"))
+    if not is_segreteria:
+        for campo in FINANCIAL_FIELDS:
+            if campo != "pagamenti_in_regola" and data.get(campo) is not None:
+                data[campo] = None
+        data["pagamenti_in_regola"] = True
     data["societa_id"] = societa_id
     if data.get("pagamenti_in_regola") is None:
         data["pagamenti_in_regola"] = True
@@ -201,19 +232,39 @@ def update_persona(persona_id: int, p: schemas.PersonaCreate, db: Session = Depe
     # chiamata anche con payload parziali ({rata1: null}, {pagamenti_in_regola: value}) e
     # cosi' si azzererebbero nome, codice fiscale e telefoni a ogni modifica di una rata.
     presenti = p.model_fields_set
-    # `data_uscita` non la scrive un mister: e' una decisione di tesseramento (toglie un ragazzo
-    # da TUTTI i roster della societa' -- Registro, Convocazioni, fogli torneo, infermeria) e
-    # `PUT /persone/{id}` e' aperto anche a mister e infermeria, perche' `get_persona_staff`
-    # comprende quattro ruoli. Il paragone e' con il valore gia' a terra perche' il payload della
-    # scheda manda sempre tutti i campi: se bastasse "il campo e' presente nel payload", ogni
-    # salvataggio di un mister su un ragazzo ancora tesserato diventerebbe un 403.
+    is_segreteria = current_user.is_admin or current_user.is_super_admin or current_user.ruolo == 'segreteria'
     if "data_uscita" in presenti and p.data_uscita != persona.data_uscita:
-        if not (current_user.is_admin or current_user.is_super_admin or current_user.ruolo == 'segreteria'):
+        if not is_segreteria:
             raise HTTPException(
                 status_code=403,
                 detail="Solo la segreteria puo' registrare o togliere la data uscita di un ragazzo"
             )
-    data = {k: v for k, v in p.dict().items() if k in presenti}
+    data = {k: v for k, v in p.model_dump().items() if k in presenti}
+    # C-01: nessun utente non super_admin puo' spostare una persona su un'altra societa'
+    if not current_user.is_super_admin:
+        if "societa_id" in data and data["societa_id"] is not None and data["societa_id"] != persona.societa_id:
+            raise HTTPException(status_code=403, detail="Non autorizzato a cambiare società")
+        data.pop("societa_id", None)
+        _valida_refs_tenant(
+            db,
+            persona.societa_id,
+            data.get("categoria_id") if "categoria_id" in data else None,
+            data.get("gruppo_id") if "gruppo_id" in data else None,
+        )
+    # Campi contabili/pagamenti riservati ad admin/segreteria: se un ruolo diverso prova a
+    # modificarne il valore rispetto a quello salvato, rifiuta; se li rimanda invariati (es.
+    # payload completo dalla scheda), li scarta silenziosamente.
+    if not is_segreteria:
+        for campo in list(data.keys()):
+            if campo in FINANCIAL_FIELDS:
+                attuale = getattr(persona, campo, None)
+                nuovo = data[campo]
+                if nuovo is not None and nuovo != attuale:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Solo admin e segreteria possono modificare i dati contabili"
+                    )
+                data.pop(campo, None)
     if data.get("cognome"): data["cognome"] = format_cognome(data["cognome"])
     if data.get("nome"): data["nome"] = format_nome(data["nome"])
 
@@ -238,7 +289,7 @@ def update_scadenza_certificato(
     persona_id: int,
     p: schemas.PersonaCertificatoUpdate,
     db: Session = Depends(get_db),
-    current_user: Utente = Depends(get_current_user),
+    current_user: Utente = Depends(get_persona_staff),
 ):
     persona = db.query(models.Persona).filter(models.Persona.id == persona_id).first()
     if not persona:

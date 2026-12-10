@@ -48,7 +48,11 @@ def get_mese(anno: int, mese: int, societa_id: Optional[int] = Query(None), requ
 @router.post("/", response_model=PresenzaAllenatoreOut)
 def upsert_presenza(entry: PresenzaAllenatoreIn, request: Request = None, db: Session = Depends(get_db), current_user: Utente = Depends(get_staff_admin)):
     u = db.query(Utente).filter(Utente.id == entry.utente_id).first()
-    societa_id = u.societa_id if (u and u.societa_id) else resolve_tenant_societa_id(current_user, entry.societa_id, request)
+    if not u:
+        raise HTTPException(status_code=404, detail="Utente non trovato")
+    if not current_user.is_super_admin and u.societa_id != current_user.societa_id:
+        raise HTTPException(status_code=403, detail="Non autorizzato su questo utente")
+    societa_id = u.societa_id if u.societa_id else resolve_tenant_societa_id(current_user, entry.societa_id, request)
     data = entry.model_dump()
     data["societa_id"] = societa_id
     data.pop("id", None)

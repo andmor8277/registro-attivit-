@@ -106,6 +106,18 @@ def crea_infortunio(
         persona_id=data.persona_id,
         db=db
     )
+    if not current_user.is_super_admin:
+        p_row = db.execute(text("SELECT societa_id FROM persone WHERE id = :id"), {"id": data.persona_id}).first()
+        if not p_row:
+            raise HTTPException(status_code=404, detail="Persona non trovata")
+        if p_row.societa_id != societa_id:
+            raise HTTPException(status_code=403, detail="Non autorizzato su questa persona")
+        if data.categoria_id is not None:
+            c_row = db.execute(text("SELECT societa_id FROM categorie WHERE id = :id"), {"id": data.categoria_id}).first()
+            if not c_row:
+                raise HTTPException(status_code=404, detail="Categoria non trovata")
+            if c_row.societa_id != societa_id:
+                raise HTTPException(status_code=403, detail="Non autorizzato su questa categoria")
     data_inizio = date.fromisoformat(data.data_inizio)
     data_fine = (data_inizio + timedelta(days=data.giorni_assenza)).isoformat() if data.giorni_assenza > 0 else None
 
@@ -279,6 +291,9 @@ def segnala_scaduti(
         params
     ).fetchall()
 
+    is_admin = current_user.is_admin or current_user.is_super_admin or current_user.ruolo == 'segreteria'
+    puo_vedere_note = is_admin or current_user.ruolo == 'infermeria'
+
     result = []
     for r in rows:
         d = dict(r._mapping)
@@ -286,5 +301,7 @@ def segnala_scaduti(
             d['data_inizio'] = d['data_inizio'].isoformat()
         if isinstance(d.get('data_fine'), date):
             d['data_fine'] = d['data_fine'].isoformat()
+        if not puo_vedere_note:
+            d['note'] = None
         result.append(d)
     return result

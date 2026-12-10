@@ -105,11 +105,11 @@ def _is_mister_categoria(db: Session, user: Utente, categoria_id: int) -> bool:
 
 
 def _can_modify(user: Utente, seg: ScoutingSegnalazione) -> bool:
-    if user.is_super_admin or user.is_admin:
+    if user.is_super_admin:
         return True
     if user.societa_id != seg.societa_id:
         return False
-    if user.ruolo == "scouting":
+    if user.is_admin or user.ruolo == "scouting":
         return True
     if user.ruolo == "mister" and seg.autore_id == user.id:
         return True
@@ -117,9 +117,11 @@ def _can_modify(user: Utente, seg: ScoutingSegnalazione) -> bool:
 
 
 def _can_valutare(user: Utente, seg: ScoutingSegnalazione) -> bool:
-    if user.is_super_admin or user.is_admin:
+    if user.is_super_admin:
         return True
-    return user.ruolo == "scouting" and user.societa_id == seg.societa_id
+    if user.societa_id != seg.societa_id:
+        return False
+    return bool(user.is_admin or user.ruolo == "scouting")
 
 
 def _serialize_giocatore(g: ScoutingGiocatore) -> dict:
@@ -190,7 +192,7 @@ def _verifica_convocazione(db: Session, user: Utente, convocazione_id: Optional[
         check_societa(user, conv.societa_id)
 
 
-def _verifica_gara(db: Session, gara_id: Optional[int], convocazione_id: Optional[int]):
+def _verifica_gara(db: Session, user: Utente, gara_id: Optional[int], convocazione_id: Optional[int]):
     if not gara_id:
         return
     gara = db.get(ConvocazioneGara, gara_id)
@@ -198,6 +200,10 @@ def _verifica_gara(db: Session, gara_id: Optional[int], convocazione_id: Optiona
         raise HTTPException(status_code=400, detail="Gara non trovata")
     if convocazione_id and gara.convocazione_id != convocazione_id:
         raise HTTPException(status_code=400, detail="Gara non valida per la convocazione")
+    if gara.convocazione_id and not user.is_super_admin:
+        conv = db.get(Convocazione, gara.convocazione_id)
+        if conv:
+            check_societa(user, conv.societa_id)
 
 
 def _applica_giocatore(dest: ScoutingGiocatore, src: GiocatoreScoutingBase, can_valutare: bool):
@@ -292,7 +298,7 @@ def crea_segnalazione(
     if not _is_mister_categoria(db, user, data.categoria_id):
         raise HTTPException(status_code=403, detail="Solo il mister della categoria può creare segnalazioni")
     _verifica_convocazione(db, user, data.convocazione_id, data.categoria_id)
-    _verifica_gara(db, data.gara_id, data.convocazione_id)
+    _verifica_gara(db, user, data.gara_id, data.convocazione_id)
 
     now = datetime.utcnow()
     seg = ScoutingSegnalazione(
@@ -349,7 +355,7 @@ def modifica_segnalazione(
         seg.stato = data.stato
 
     _verifica_convocazione(db, user, data.convocazione_id if data.convocazione_id is not None else seg.convocazione_id, seg.categoria_id)
-    _verifica_gara(db, data.gara_id if data.gara_id is not None else seg.gara_id, data.convocazione_id if data.convocazione_id is not None else seg.convocazione_id)
+    _verifica_gara(db, user, data.gara_id if data.gara_id is not None else seg.gara_id, data.convocazione_id if data.convocazione_id is not None else seg.convocazione_id)
 
     if data.convocazione_id is not None:
         seg.convocazione_id = data.convocazione_id

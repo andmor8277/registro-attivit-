@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Query
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.responses import RedirectResponse, JSONResponse, HTMLResponse
 from sqlalchemy.orm import Session
@@ -325,6 +325,10 @@ def assegna_categorie(uid: int, data: AssegnaCategorie, current_user: Utente = D
         cat = db.query(Categoria).filter(Categoria.id == cid).first()
         if not cat:
             raise HTTPException(status_code=404, detail=f"Categoria {cid} non trovata")
+        if not current_user.is_super_admin and cat.societa_id != current_user.societa_id:
+            raise HTTPException(status_code=403, detail="Non autorizzato a assegnare categorie di altre società")
+        if utente.societa_id and cat.societa_id != utente.societa_id:
+            raise HTTPException(status_code=400, detail=f"La categoria {cid} non appartiene alla società dell'utente")
         if cat.parent_id is None:
             raise HTTPException(status_code=400, detail=f"Non è possibile assegnare la categoria padre '{cat.nome}'")
     db.query(UtenteCategoria).filter(UtenteCategoria.utente_id == uid).delete()
@@ -410,21 +414,39 @@ def cambia_password(uid: int, data: PasswordChange, current_user: Utente = Depen
     current_user.deve_cambiare_password = False
     db.commit()
     return {"ok": True}
+class GdprVerifyBody(BaseModel):
+    codice_fiscale: Optional[str] = None
+    categoria_id: Optional[int] = None
+
+
 @router.post("/verify-gdpr")
-def verify_gdpr(codice_fiscale: Optional[str] = Query(None), categoria_id: Optional[int] = Query(None), current_user: Utente = Depends(get_current_user), db: Session = Depends(get_db)):
+@limiter.limit("10/minute")
+def verify_gdpr(
+    request: Request,
+    body: Optional[GdprVerifyBody] = Body(None),
+    codice_fiscale: Optional[str] = Query(None),
+    categoria_id: Optional[int] = Query(None),
+    current_user: Utente = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cf = (body.codice_fiscale if body and body.codice_fiscale is not None else codice_fiscale)
+    cid = (body.categoria_id if body and body.categoria_id is not None else categoria_id)
     # Verifica obbligatoria: il codice fiscale della persona loggata
-    if not codice_fiscale or not current_user.codice_fiscale:
+    if not cf or not current_user.codice_fiscale:
         raise HTTPException(status_code=403, detail="Codice fiscale non valido")
-    if codice_fiscale.strip().upper() != current_user.codice_fiscale.strip().upper():
+    if cf.strip().upper() != current_user.codice_fiscale.strip().upper():
         raise HTTPException(status_code=403, detail="Codice fiscale non valido")
     # Admin, segreteria e infermeria possono sempre sbloccare
     if current_user.is_admin or current_user.ruolo in ('segreteria', 'infermeria'):
         return {"ok": True}
-    # Mister può sbloccare solo se assegnato alla categoria richiesta
-    if categoria_id and current_user.ruolo == 'mister':
+    # Mister può sbloccare solo se assegnato alla categoria richiesta (e nella propria società)
+    if cid and current_user.ruolo == 'mister':
+        cat = db.query(Categoria).filter(Categoria.id == cid).first()
+        if not cat or (not current_user.is_super_admin and cat.societa_id != current_user.societa_id):
+            raise HTTPException(status_code=403, detail="Non autorizzato")
         assegnato = db.query(UtenteCategoria).filter(
             UtenteCategoria.utente_id == current_user.id,
-            UtenteCategoria.categoria_id == categoria_id
+            UtenteCategoria.categoria_id == cid
         ).first()
         if assegnato:
             return {"ok": True}

@@ -30,8 +30,10 @@ def get_mese(categoria_id: int, anno: int, mese: int, db: Session = Depends(get_
 
     # Se non è la categoria Portieri, mergia anche le presenze dalla categoria Portieri per i portieri di questa categoria
     cat_row = db.execute(text("SELECT is_portieri, societa_id FROM categorie WHERE id = :id"), {"id": categoria_id}).first()
+    if cat_row and societa_id and cat_row.societa_id != societa_id:
+        raise HTTPException(status_code=403, detail="Non autorizzato su questa categoria")
     if cat_row and cat_row.is_portieri != 1:
-        target_societa = cat_row.societa_id or societa_id
+        target_societa = societa_id if societa_id else cat_row.societa_id
         sid_param = {"sid": target_societa} if target_societa else {}
         portieri_cat = db.execute(text(
             "SELECT id FROM categorie WHERE is_portieri = 1 AND is_archiviata = 0" + (" AND societa_id = :sid" if target_societa else "")

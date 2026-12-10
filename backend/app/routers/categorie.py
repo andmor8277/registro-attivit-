@@ -284,6 +284,12 @@ class AssegnaUtenti(BaseModel):
 
 @router.get("/{categoria_id}/utenti")
 def get_categoria_utenti(categoria_id: int, db: Session = Depends(get_db), current_user: Utente = Depends(get_admin)):
+    cat = db.query(models.Categoria).filter(models.Categoria.id == categoria_id).first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Categoria non trovata")
+    societa_id = get_societa_filter(current_user)
+    if societa_id and cat.societa_id != societa_id:
+        raise HTTPException(status_code=403, detail="Non autorizzato su questa categoria")
     assegnazioni = db.query(UtenteCategoria).filter(UtenteCategoria.categoria_id == categoria_id).all()
     return [a.utente_id for a in assegnazioni]
 
@@ -329,13 +335,19 @@ def assegna_utenti_categoria(categoria_id: int, data: AssegnaUtenti, db: Session
 
 @router.get("/{categoria_id}/responsabili")
 def get_categoria_responsabili(categoria_id: int, db: Session = Depends(get_db), current_user: Utente = Depends(get_current_user)):
+    cat = db.query(models.Categoria).filter(models.Categoria.id == categoria_id).first()
+    if not cat:
+        raise HTTPException(status_code=404, detail="Categoria non trovata")
+    societa_id = get_societa_filter(current_user)
+    if societa_id and cat.societa_id != societa_id:
+        raise HTTPException(status_code=403, detail="Non autorizzato su questa categoria")
     assegnazioni = db.query(UtenteCategoria).filter(
         UtenteCategoria.categoria_id == categoria_id
     ).all()
     result = []
     for a in assegnazioni:
         u = db.query(Utente).filter(Utente.id == a.utente_id).first()
-        if u and u.ruolo in RUOLI_RESPONSABILI:
+        if u and u.ruolo in RUOLI_RESPONSABILI and (not societa_id or u.societa_id == societa_id):
             result.append({
                 "id": u.id,
                 "nome": u.nome,
