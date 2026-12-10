@@ -63,7 +63,7 @@ from app.models import Utente
 from sqlalchemy import text
 db = SessionLocal()
 db.query(Utente).filter(Utente.username=='$U').delete()
-db.execute(text(\\\"DELETE FROM login_bloccaggi WHERE username='$U'\\\"))
+db.execute(text(\\\"DELETE FROM login_bloccaggi WHERE chiave='$U'\\\"))
 db.commit(); db.close()
 \"" 2>/dev/null
 }
