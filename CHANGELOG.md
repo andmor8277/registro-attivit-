@@ -499,3 +499,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Sicurezza: la sessione del browser vive in un cookie httpOnly (thof_session) — il JWT non è più in localStorage dove qualunque script iniettato lo leggerebbe; nuovo POST /auth/logout che chiude davvero la sessione (prima il JWT restava valido 30 giorni); APK invariato con Bearer
+
+## [7.26.1] - 2026-12-10
+
+### Added
+- Sicurezza: security headers (X-Frame-Options, X-Content-Type-Options, X-XSS-Protection) su tutte le pagine — nginx non li eredita nei location con add_header propri, le pagine SPA ne erano prive; aggiunta la batteria di penetration test (45 asserzioni)

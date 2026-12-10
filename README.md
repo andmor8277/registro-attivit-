@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.26.0**.
+La versione attuale è **v7.26.1**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -113,6 +113,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.26.1 (2026-12-10)
+
+- Sicurezza: security headers (X-Frame-Options, X-Content-Type-Options, X-XSS-Protection) su tutte le pagine — nginx non li eredita nei location con add_header propri, le pagine SPA ne erano prive; aggiunta la batteria di penetration test (45 asserzioni)
 ### 🎉 Novità v7.26.0 (2026-12-09)
 
 - Sicurezza: la sessione del browser vive in un cookie httpOnly (thof_session) — il JWT non è più in localStorage dove qualunque script iniettato lo leggerebbe; nuovo POST /auth/logout che chiude davvero la sessione (prima il JWT restava valido 30 giorni); APK invariato con Bearer
