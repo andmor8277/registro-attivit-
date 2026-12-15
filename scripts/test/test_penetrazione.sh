@@ -112,11 +112,34 @@ print('pulito')
 PY
 trap pulizia EXIT
 
-login() { # login <user> <pw> -> token o vuoto
-  curl -s --max-time 20 -X POST "$BASE/auth/token" \
+login() { # login <user> <pw> -> token o vuoto. Un 429 (rate limit 10/min per IP: questo test fa
+          # molti login di fila) aspetta la finestra e riprova UNA volta; un 401 vero resta vuoto.
+  local out cod
+  out=$(curl -s -w '\n%{http_code}' --max-time 20 -X POST "$BASE/auth/token" \
     -H 'Content-Type: application/x-www-form-urlencoded' \
-    --data-urlencode "username=$1" --data-urlencode "password=$2" \
-  | python3 -c "import sys,json;print(json.load(sys.stdin).get('access_token',''))" 2>/dev/null
+    --data-urlencode "username=$1" --data-urlencode "password=$2")
+  cod="${out##*$'\n'}"
+  if [ "$cod" = "429" ]; then
+    echo "  429 sul login di $1 (rate limit): aspetto 65s e riprovo una volta" >&2
+    sleep 65
+    out=$(curl -s -w '\n%{http_code}' --max-time 20 -X POST "$BASE/auth/token" \
+      -H 'Content-Type: application/x-www-form-urlencoded' \
+      --data-urlencode "username=$1" --data-urlencode "password=$2")
+  fi
+  printf '%s' "${out%$'\n'*}" | python3 -c "import sys,json;print(json.load(sys.stdin).get('access_token',''))" 2>/dev/null
+}
+
+cod_auth() { # cod_auth <args curl>: CODICE HTTP del login, con un retry su 429 (stesso motivo di
+             # login(): il pen test martella /auth/token e la finestra da 10/min puo' chiudersi
+             # a meta' batteria). Un 401 vero e un 500 restano esattamente cio' che sono.
+  local cod
+  cod=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/auth/token" "$@")
+  if [ "$cod" = "429" ]; then
+    echo "  429 sul login (rate limit): aspetto 65s e riprovo una volta" >&2
+    sleep 65
+    cod=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/auth/token" "$@")
+  fi
+  echo "$cod"
 }
 
 SECRET_KEY="$($SSH "docker exec $C sh -c 'echo \$SECRET_KEY'")"
@@ -240,7 +263,7 @@ echo "=== C. Iniezione ==="
 # mai 500 (un 500 con dettagli e' gia' una fuga di informazioni).
 for P in "testpen' OR '1'='1" "testpen'--" "testpen' OR 1=1--" "'; DROP TABLE utenti;--"; do
   ck "C1 SQLi login ('$P') -> 401 senza 500" \
-     "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/auth/token" --data-urlencode "username=$P" --data-urlencode "password=x")" "401"
+     "$(cod_auth --data-urlencode "username=$P" --data-urlencode "password=x")" "401"
 done
 
 # C2: SQLi nella search — 200 e lo stesso numero di risultati della ricerca pulita:
