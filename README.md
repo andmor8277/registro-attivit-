@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.27.0**.
+La versione attuale è **v7.27.1**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -116,6 +116,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.27.1 (2026-12-15)
+
+- Convocazioni: il mister convoca le gare di torneo del weekend dalla pagina Convocazioni (chip viola, stesso modal della pagina Tornei, fogli separati per gara)
 ### 🎉 Novità v7.27.0 (2026-12-15)
 
 - Weekend: le gare di torneo nelle date del weekend entrano in programmazione (endpoint /weekend/{id}/gare-torneo, sezione UI in sola lettura, PDF calendario completo)
