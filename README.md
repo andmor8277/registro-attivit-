@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.26.2**.
+La versione attuale è **v7.27.0**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -115,6 +115,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.27.0 (2026-12-15)
+
+- Weekend: le gare di torneo nelle date del weekend entrano in programmazione (endpoint /weekend/{id}/gare-torneo, sezione UI in sola lettura, PDF calendario completo)
 ### 🎉 Novità v7.26.2 (2026-12-10)
 
 - Sicurezza: hardening completo da audit (isolamento multi-tenant, RBAC, revoca JWT server-side, cifratura AES-256-GCM, PyJWT+bcrypt, CORS PROD, porta 8000 loopback, postMessage origin)

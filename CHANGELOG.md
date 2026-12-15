@@ -517,3 +517,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Sicurezza: hardening completo da audit (isolamento multi-tenant, RBAC, revoca JWT server-side, cifratura AES-256-GCM, PyJWT+bcrypt, CORS PROD, porta 8000 loopback, postMessage origin)
+
+## [7.27.0] - 2026-12-15
+
+### Added
+- Weekend: le gare di torneo nelle date del weekend entrano in programmazione (endpoint /weekend/{id}/gare-torneo, sezione UI in sola lettura, PDF calendario completo)
