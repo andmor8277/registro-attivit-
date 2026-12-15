@@ -111,7 +111,8 @@ INSERT INTO tornei (societa_id, nome) SELECT id, '$P TORNEO ALTRO' FROM societa 
 INSERT INTO tornei_gare (torneo_id, avversario, data)
   SELECT id, '$P-ALTRASOC', '2026-12-20' FROM tornei WHERE nome='$P TORNEO ALTRO';
 INSERT INTO utenti (username, password_hash, societa_id, is_admin, is_super_admin)
-  SELECT '$U2', password_hash, id, 1, 0 FROM utenti WHERE username='$U';
+  VALUES ('$U2', (SELECT password_hash FROM utenti WHERE username='$U'),
+          (SELECT id FROM societa WHERE nome='$P SOCIETA'), 1, 0);
 SQL
 TOKEN2="$(curl -s -X POST "$BASE/auth/token" -H 'Content-Type: application/x-www-form-urlencoded' \
   --data-urlencode "username=$U2" --data-urlencode "password=$PW" | jq -r '.access_token // empty')"
@@ -128,8 +129,14 @@ cknoncontiene "la gara del 30/12 (fuori dal weekend) non c'e'" "$BODY" "$P-FUORI
 cknoncontiene "la gara dell'altra societa' non c'e' (scope)" "$BODY" "$P-ALTRASOC"
 ckcontiene "il payload porta il nome del torneo" "$BODY" "$P WINTER CUP"
 ckcontiene "il payload porta il nome della categoria" "$BODY" '"categoria_nome"'
-PRIMO="$(printf '%s' "$BODY" | jq -r '.[0].avversario // empty')"
-ck "l'ordine e' per data (prima la gara del 19/12)" "$PRIMO" "$P-ROCCA"
+# L'ordine e' per data: la colonna data non decresce MAI (nel range ci possono essere anche
+# gare reali della societa', non solo quelle del test) e le due gare del test stanno in
+# ordine relativo (19/12 prima di 22/12).
+ORDINE="$(printf '%s' "$BODY" | jq -r 'if ([.[].data]) == ([.[].data] | sort) then "si" else "no" end')"
+POS1="$(printf '%s' "$BODY" | jq -r 'to_entries[] | select(.value.avversario=="'"$P"'-ROCCA") | .key')"
+POS2="$(printf '%s' "$BODY" | jq -r 'to_entries[] | select(.value.avversario=="'"$P"'-RADIO") | .key')"
+ck "le date sono in ordine non decrescente" "$ORDINE" "si"
+ck "le gare del test sono in ordine relativo (19/12 prima di 22/12)" "$([ "$POS1" -lt "$POS2" ] 2>/dev/null && echo si || echo no)" "si"
 
 # ── 7: weekend senza gare nel range -> [] ────────────────────────────────────
 WK2=$(curl -s -X POST "$BASE/weekend/" -H "$AUTH" -H 'Content-Type: application/json' \
