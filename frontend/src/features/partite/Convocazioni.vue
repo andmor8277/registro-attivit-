@@ -32,7 +32,14 @@
           <button v-for="w in weekendDisponibili" :key="'w-' + w.id" class="wk wk-new" @click="creaConvocazioneDaWeekend(w)" :title="'Crea convocazione per ' + (w.nome || 'weekend') + (w.partite && w.partite.length ? ' (' + w.partite.map(p => (p.avversario || 'Gara') + (p.livello ? ' [' + p.livello + ']' : '')).join(', ') + ')' : '')">
             + {{ w.nome || (formatDataShort(w.data_inizio) + ' \u2013 ' + formatDataShort(w.data_fine)) }}
           </button>
-          <span v-if="convocazioniAttive.length === 0 && weekendDisponibili.length === 0" class="no-weekend-text">
+          <!-- Le gare di torneo della categoria nei weekend, senza foglio ancora: si convoca con lo
+               stesso modal della pagina Tornei, ma il foglio resta un foglio suo (tornei_gara_id) e
+               NON entra nel foglio del weekend — per design, non per dimenticanza. -->
+          <button v-for="g in gareTorneoDisponibili" :key="'tg-' + g.id" class="wk wk-new wk-torneo" @click="apriConvocazioneTorneo(g)"
+                  :title="'Convoca i giocatori per la gara di torneo ' + (g.torneo_nome || '') + (g.data ? ' del ' + formatDataShort(g.data) : '') + (g.avversario ? ' — ' + g.avversario : '') + '. Il foglio e\' separato da quello del weekend.'">
+            + 🏆 {{ g.torneo_nome || 'Torneo' }} · {{ formatDataShort(g.data) }}{{ g.avversario ? ' — ' + g.avversario : '' }}
+          </button>
+          <span v-if="convocazioniAttive.length === 0 && weekendDisponibili.length === 0 && gareTorneoDisponibili.length === 0" class="no-weekend-text">
             Nessun weekend programmato dal Responsabile
           </span>
         </div>
@@ -535,6 +542,14 @@
         </div>
       </main>
     </div>
+
+    <!-- Il modal della convocazione di una gara di torneo, lo stesso componente della pagina Tornei:
+         carica da solo roster e foglio esistente, e salva con tornei_gara_id (POST idempotente + PUT).
+         Le categorie per l'etichetta: quella della gara se ce l'ha, altrimenti la categoria della pagina. -->
+    <ModalConvocazione :show="modalConvTorneo" :torneo="torneoConvTorneo" :gara="garaConvTorneo" :sezione="null"
+                       :categorie="categoriePerModalTorneo"
+                       @close="modalConvTorneo = false"
+                       @salvata="convTorneoSalvata" />
   </div>
 </template>
 
@@ -551,6 +566,8 @@ import {
   getCategoriaResponsabili,
   getWeekend,
   getWeekendPartite,
+  getWeekendGareTorneo,
+  getConvocazioneDiGaraTorneo,
   getCampiSportivi,
   creaSegnalazioneScouting,
   getLocalDateStr,
@@ -561,6 +578,8 @@ import {
   deleteConvocazione
 } from '../../api/index.js'
 import { esportaFoglioConvocazione } from '../../core/utils/pdfConvocazione.js'
+import { categoriaDellaGara } from '../../core/utils/tornei.js'
+import ModalConvocazione from './ModalConvocazione.vue'
 import { senzaSecondi, parseLocalDate } from '../../core/utils/date.js'
 import { toast } from '../../composables/useToast.js'
 import { conferma } from '../../composables/useConfirm.js'
@@ -584,6 +603,13 @@ const responsabili = ref([])
 const numPartite = ref(1)
 const registro = ref([])
 const weekendDisponibili = ref([])
+// Le gare di torneo della categoria che cadono nei weekend e non hanno ancora un foglio:
+// il mister le convoca da qui con lo stesso modal della pagina Tornei (il foglio di una gara
+// di torneo e' un foglio suo, con tornei_gara_id sul padre — non entra in quello del weekend).
+const gareTorneoDisponibili = ref([])
+const modalConvTorneo = ref(false)
+const garaConvTorneo = ref(null)
+const torneoConvTorneo = ref(null)
 const campiSportivi = ref([])
 const pickerOpen = ref(false)
 const pickerGara = ref(null)
@@ -598,6 +624,14 @@ const scoutingModal = ref({ open: false, loading: false, titolo: '', data_osserv
 
 const garaAttiva = computed(() => convocazione.value?.gare?.[activeGaraIdx.value] || null)
 const puoScouting = computed(() => ['mister', 'admin', 'super_admin'].includes(utenteAttivo.value?.ruolo))
+// Le categorie che il modal della convocazione torneo usa per l'etichetta: quella della gara se ce
+// l'ha (i nomi arrivano dall'endpoint gare-torneo), altrimenti la categoria della pagina, perche' le
+// chip mostrano solo gare di questa categoria — dedotte o dichiarate che siano.
+const categoriePerModalTorneo = computed(() => {
+  const g = garaConvTorneo.value
+  if (g && g.categoria_id) return [{ id: g.categoria_id, nome: g.categoria_nome, anno: g.categoria_anno }]
+  return categoriaAttiva.value ? [categoriaAttiva.value] : []
+})
 
 function todayStr() { return getLocalDateStr() }
 
@@ -1442,6 +1476,21 @@ async function loadMisters() {
   } catch (e) { responsabili.value = [] }
 }
 
+// Raccoglie le gare di torneo da TUTTI i weekend della societa', anche gia' convocati: il
+// foglio di una gara di torneo e' un foglio separato (tornei_gara_id sul padre), l'esistenza
+// del foglio del weekend non lo copre. Saltare i weekend convocati qui nasconderebbe la gara.
+async function raccogliGareTorneo() {
+  const res = await getWeekend(societaAttiva.value?.id || null)
+  const tutte = []
+  for (const w of (res.data || [])) {
+    try {
+      const gareRes = await getWeekendGareTorneo(w.id)
+      tutte.push(...(gareRes.data || []))
+    } catch (e) { console.error('Errore caricamento gare torneo del weekend ' + w.id, e) }
+  }
+  return tutte
+}
+
 async function loadWeekendDisponibili() {
   try {
     const res = await getWeekend(societaAttiva.value?.id || null)
@@ -1457,7 +1506,51 @@ async function loadWeekendDisponibili() {
       result.push({ ...w, partite: partite.sort((a, b) => a.data_partite.localeCompare(b.data_partite) || (a.ora || '').localeCompare(b.ora || '')) })
     }
     weekendDisponibili.value = result.sort((a, b) => a.data_inizio.localeCompare(b.data_inizio))
-  } catch (e) { weekendDisponibili.value = [] }
+    await caricaGareTorneoDisponibili(await raccogliGareTorneo())
+  } catch (e) {
+    weekendDisponibili.value = []
+    gareTorneoDisponibili.value = []
+  }
+}
+
+// Delle gare raccolte sopra restano le chip solo per quelle DI QUESTA categoria (la pagina e'
+// per categoria: la regola e' la stessa di categoriaDellaGara, che deduce dalle iscritte quando
+// la gara ce l'ha NULL), nel futuro, e SENZA foglio gia' esistente — come le chip dei weekend
+// spariscono quando il weekend e' convocato. Il check esistenza e' la stessa chiamata che il
+// modal fa aprendosi: nessuna fonte nuova, nessuna verita' diversa.
+async function caricaGareTorneoDisponibili(tutteGareTorneo) {
+  const oggi = todayStr()
+  const candidate = []
+  for (const g of tutteGareTorneo) {
+    const torneo = { id: g.torneo_id, nome: g.torneo_nome, categorie: (g.torneo_categorie || []).map(id => ({ id })) }
+    if (categoriaDellaGara(torneo, g) !== categoriaId) continue
+    if (!g.data || g.data < oggi) continue
+    candidate.push({ ...g, torneo })
+  }
+  candidate.sort((a, b) => a.data.localeCompare(b.data) || (a.ora || '').localeCompare(b.ora || ''))
+  const disponibili = []
+  for (const g of candidate) {
+    try {
+      const es = await getConvocazioneDiGaraTorneo(g.id)
+      if ((es.data || []).length === 0) disponibili.push(g)
+    } catch (e) { disponibili.push(g) } // se il check fallisce meglio un chip in piu' che una gara nascosta
+  }
+  gareTorneoDisponibili.value = disponibili
+}
+
+function apriConvocazioneTorneo(g) {
+  torneoConvTorneo.value = g.torneo
+  garaConvTorneo.value = g
+  modalConvTorneo.value = true
+}
+
+// Il modal emette 'salvata' dopo il POST/PUT: qui si chiude e si ricaricano le chip, cosi' la
+// gara appena convocata sparisce dalla lista come sparisce il weekend appena convocato.
+async function convTorneoSalvata() {
+  modalConvTorneo.value = false
+  try {
+    await caricaGareTorneoDisponibili(await raccogliGareTorneo())
+  } catch (e) { console.error('Errore ricaricamento gare torneo:', e) }
 }
 
 async function creaConvocazioneDaWeekend(weekend) {
@@ -2123,6 +2216,10 @@ onMounted(async () => {
 .wk.active { background: var(--color-text); border-color: var(--color-text); color: #fff; }
 .wk-new { border-style: dashed; color: #dc2626; border-color: rgba(220, 38, 38, 0.4); background: transparent; }
 .wk-new:hover { border-color: #dc2626; background: rgba(220, 38, 38, 0.05); color: #dc2626; }
+/* Le chip delle gare di torneo: stesso formato delle chip weekend ma accento viola, lo stesso
+   che distingue le gare di torneo nella programmazione del weekend. */
+.wk-torneo { color: #7c3aed; border-color: rgba(124, 58, 237, 0.4); }
+.wk-torneo:hover { border-color: #7c3aed; background: rgba(124, 58, 237, 0.05); color: #7c3aed; }
 
 /* ---- STORICO ---- */
 .storico-section { margin-bottom: 14px; }

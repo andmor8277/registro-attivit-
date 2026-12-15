@@ -57,6 +57,10 @@ def weekend_gare_torneo(weekend_id: int, db=Depends(get_db), user=Depends(get_cu
     Qui tornano nell'ordine giusto: scoped alla societa' del weekend e filtrate sulle date
     del weekend stesso, cosi' la programmazione del weekend e' il quadro completo di cosa
     succede in quei giorni, partite amichevoli/normali e gare di torneo insieme.
+
+    `torneo_categorie` sono le categorie iscritte al torneo: servono al client per dedurre la
+    categoria delle gare che ce l'hanno NULL (stessa regola di `categoriaDellaGara` lato
+    frontend e di `_risolvi_categoria_gara` qui), senza una seconda chiamata per torneo.
     """
     check_weekend_access(db, weekend_id, user)
     wk = db.execute(
@@ -70,7 +74,9 @@ def weekend_gare_torneo(weekend_id: int, db=Depends(get_db), user=Depends(get_cu
             SELECT tg.id, tg.torneo_id, t.nome AS torneo_nome, tg.categoria_id,
                    c.nome AS categoria_nome, c.anno AS categoria_anno,
                    tg.numero, tg.avversario, tg.data, tg.ora, tg.ora_appuntamento,
-                   tg.campo, tg.indirizzo, tg.note
+                   tg.campo, tg.indirizzo, tg.note,
+                   (SELECT array_agg(tc.categoria_id ORDER BY tc.categoria_id)
+                      FROM tornei_categorie tc WHERE tc.torneo_id = t.id) AS torneo_categorie
             FROM tornei_gare tg
             JOIN tornei t ON tg.torneo_id = t.id
             LEFT JOIN categorie c ON tg.categoria_id = c.id

@@ -129,6 +129,7 @@ cknoncontiene "la gara del 30/12 (fuori dal weekend) non c'e'" "$BODY" "$P-FUORI
 cknoncontiene "la gara dell'altra societa' non c'e' (scope)" "$BODY" "$P-ALTRASOC"
 ckcontiene "il payload porta il nome del torneo" "$BODY" "$P WINTER CUP"
 ckcontiene "il payload porta il nome della categoria" "$BODY" '"categoria_nome"'
+ckcontiene "il payload porta le categorie iscritte del torneo (per dedurre le gare senza categoria)" "$BODY" '"torneo_categorie"'
 # L'ordine e' per data: la colonna data non decresce MAI (nel range ci possono essere anche
 # gare reali della societa', non solo quelle del test) e le due gare del test stanno in
 # ordine relativo (19/12 prima di 22/12).
