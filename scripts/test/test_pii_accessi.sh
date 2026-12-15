@@ -54,7 +54,18 @@ MNO=$(q "SELECT id FROM utenti WHERE username='testpii_m_no'")
 DIR=$(q "SELECT id FROM utenti WHERE username='testpii_dir'")
 q "INSERT INTO utente_categorie (utente_id,categoria_id) VALUES ($MOK,$CATP);" >/dev/null
 
-tok() { curl -s --max-time 20 -X POST "$D/auth/token" -d "username=$1&password=$PW" | python3 -c "import sys,json;print(json.load(sys.stdin).get('access_token',''))" 2>/dev/null; }
+tok() { # tok <username>: login e token. Se arriva 429 (rate limit 10/min per IP: in suite
+        # questo test corre subito dopo il burst di login di test_penetrazione) aspetta la
+        # finestra e riprova UNA volta. Un 401 vero non e' un 429: resta un fallimento.
+  local cod
+  cod=$(curl -s --max-time 20 -o /tmp/opencode/pii_tok_body.json -w '%{http_code}' -X POST "$D/auth/token" -d "username=$1&password=$PW")
+  if [ "$cod" = "429" ]; then
+    echo "  429 su $1 (rate limit, finestra 10/min): aspetto 65s e riprovo una volta"
+    sleep 65
+    cod=$(curl -s --max-time 20 -o /tmp/opencode/pii_tok_body.json -w '%{http_code}' -X POST "$D/auth/token" -d "username=$1&password=$PW")
+  fi
+  python3 -c "import sys,json;print(json.load(open('/tmp/opencode/pii_tok_body.json')).get('access_token',''))" 2>/dev/null
+}
 TADM=$(tok testpii_admin); TMOK=$(tok testpii_m_ok); TMNO=$(tok testpii_m_no); TDIR=$(tok testpii_dir)
 ck "login admin"        "$([ -n "$TADM" ] && echo si)" "si"
 ck "login mister assegnato"     "$([ -n "$TMOK" ] && echo si)" "si"
