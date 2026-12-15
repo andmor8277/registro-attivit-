@@ -47,6 +47,42 @@ def weekend_partite(weekend_id: int, db=Depends(get_db), user=Depends(get_curren
     rows = res.fetchall()
     return [dict(r._mapping) for r in rows]
 
+@router.get("/{weekend_id}/gare-torneo")
+def weekend_gare_torneo(weekend_id: int, db=Depends(get_db), user=Depends(get_current_user)):
+    """Le gare di torneo (tornei_gare) che cadono nelle date del weekend.
+
+    Perche' esiste: le gare di torneo vivono in tornei_gare, una tabella separata da partite,
+    e il weekend le ignorava del tutto — chi preparava il weekend 18-23 non vedeva le gare di
+    Natale gia' in calendario in quei giorni, e le scopriva solo aprendo la pagina Tornei.
+    Qui tornano nell'ordine giusto: scoped alla societa' del weekend e filtrate sulle date
+    del weekend stesso, cosi' la programmazione del weekend e' il quadro completo di cosa
+    succede in quei giorni, partite amichevoli/normali e gare di torneo insieme.
+    """
+    check_weekend_access(db, weekend_id, user)
+    wk = db.execute(
+        text("SELECT societa_id, data_inizio, data_fine FROM weekend WHERE id = :id"),
+        {"id": weekend_id}
+    ).fetchone()
+    if not wk:
+        raise HTTPException(404, "Weekend non trovato")
+    res = db.execute(
+        text("""
+            SELECT tg.id, tg.torneo_id, t.nome AS torneo_nome, tg.categoria_id,
+                   c.nome AS categoria_nome, c.anno AS categoria_anno,
+                   tg.numero, tg.avversario, tg.data, tg.ora, tg.ora_appuntamento,
+                   tg.campo, tg.indirizzo, tg.note
+            FROM tornei_gare tg
+            JOIN tornei t ON tg.torneo_id = t.id
+            LEFT JOIN categorie c ON tg.categoria_id = c.id
+            WHERE t.societa_id = :sid
+              AND tg.data BETWEEN :da AND :a
+            ORDER BY tg.data ASC, tg.ora ASC
+        """),
+        {"sid": wk.societa_id, "da": wk.data_inizio, "a": wk.data_fine}
+    )
+    rows = res.fetchall()
+    return [dict(r._mapping) for r in rows]
+
 @router.post("/")
 def crea_weekend(data: WeekendCreate, request: Request = None, db=Depends(get_db), user=Depends(get_staff_admin)):
     societa_id = resolve_tenant_societa_id(user, data.societa_id, request)

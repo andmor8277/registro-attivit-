@@ -37,6 +37,9 @@ export const getWeekend = (societaId) => {
   return api.get('/weekend/' + params)
 }
 export const getWeekendPartite = (weekendId) => api.get(`/weekend/${weekendId}/partite`)
+// Le gare di torneo (tornei_gare) che cadono nelle date del weekend: vivono in una tabella
+// separata da partite e prima di questo endpoint la programmazione del weekend le ignorava.
+export const getWeekendGareTorneo = (weekendId) => api.get(`/weekend/${weekendId}/gare-torneo`)
 export const creaWeekend = (data) => api.post('/weekend/', data)
 export const aggiornaWeekend = (id, data) => api.put(`/weekend/${id}`, data)
 export const eliminaWeekend = (id) => api.delete(`/weekend/${id}`)

@@ -204,6 +204,52 @@
         <p>Nessuna partita per questo weekend</p>
         <button class="btn-add-small" @click="apriModal(null, null, weekendSelezionato.id)">Aggiungi prima partita</button>
       </div>
+
+      <div v-if="weekendGareTorneo.length > 0" class="categorie-grouped gare-torneo-section">
+        <div class="gare-torneo-intro">
+          <h2 class="categoria-title">Gare di torneo nel weekend</h2>
+          <p class="gare-torneo-hint">Arrivano dal calendario dei tornei in queste date: si gestiscono dalla pagina Tornei, qui sono in sola lettura.</p>
+        </div>
+        <div v-for="group in weekendGareTorneoGrouped" :key="group.cat ? group.cat.id : 'senza-categoria'" class="categoria-section">
+          <div class="categoria-section-header">
+            <h2 class="categoria-title">{{ group.cat ? `${group.cat.anno} - ${group.cat.nome}` : 'Categoria non specificata' }}</h2>
+          </div>
+          <div class="partite-list">
+            <div v-for="gara in group.gare" :key="gara.id" class="partita-card gara-torneo">
+              <div class="partita-body">
+                <div class="partita-date">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
+                    <line x1="16" y1="2" x2="16" y2="6"/>
+                    <line x1="8" y1="2" x2="8" y2="6"/>
+                    <line x1="3" y1="10" x2="21" y2="10"/>
+                  </svg>
+                  {{ formatDate(gara.data) }}
+                  <span v-if="gara.ora" class="partita-time">Inizio Gara: {{ gara.ora }}</span>
+                </div>
+                <div class="partita-match">
+                  <span class="team-name">{{ gara.avversario || 'Avversario da definire' }}</span>
+                  <span class="score">vs</span>
+                  <span class="team-name">{{ societaNome }}</span>
+                </div>
+                <div class="partita-meta">
+                  <span class="meta-item torneo-badge" :title="'Torneo: ' + gara.torneo_nome">{{ gara.torneo_nome }}</span>
+                  <span v-if="gara.numero" class="meta-item">Gara {{ gara.numero }}</span>
+                  <span v-if="gara.ora_appuntamento" class="meta-item">Appuntamento: {{ gara.ora_appuntamento }}</span>
+                  <span v-if="gara.campo" class="meta-item">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                      <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/>
+                      <circle cx="12" cy="10" r="3"/>
+                    </svg>
+                    {{ gara.campo }}{{ gara.indirizzo ? ' - ' + gara.indirizzo : '' }}
+                  </span>
+                </div>
+                <div v-if="gara.note" class="partita-note">{{ gara.note }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div v-else class="weekend-list">
@@ -412,7 +458,7 @@
 <script setup>
 import { ref, computed, onMounted, watch } from "vue"
 import { useRouter } from "vue-router"
-import { getAllCategorie, getCategoriaResponsabili, getCampiSportivi, creaPartita, aggiornaPartita, eliminaPartita as eliminaPartitaApi, getWeekend, getWeekendPartite, creaWeekend, aggiornaWeekend, eliminaWeekend as eliminaWeekendApi, exportPdf, exportJpeg, isParentCategory } from "../../api/index.js"
+import { getAllCategorie, getCategoriaResponsabili, getCampiSportivi, creaPartita, aggiornaPartita, eliminaPartita as eliminaPartitaApi, getWeekend, getWeekendPartite, getWeekendGareTorneo, creaWeekend, aggiornaWeekend, eliminaWeekend as eliminaWeekendApi, exportPdf, exportJpeg, isParentCategory } from "../../api/index.js"
 import { useStore } from "../../store.js"
 import { jsPDF } from "jspdf"
 import { toast } from "../../composables/useToast.js"
@@ -452,6 +498,9 @@ const misterPerCategoria = ref({})
 const weekend = ref([])
 const weekendSelezionato = ref(null)
 const weekendPartite = ref([])
+// Le gare di torneo che cadono nelle date del weekend: vivono in tornei_gare, arrivano dal
+// calendario dei tornei e qui sono in sola lettura (si gestiscono dalla pagina Tornei).
+const weekendGareTorneo = ref([])
 const campiSportivi = ref([])
 
 const modal = ref({
@@ -509,6 +558,32 @@ const weekendPartiteGrouped = computed(() => {
     cat,
     partite: catMap[cat.id].sort((a, b) => (a.data_partite || '').localeCompare(b.data_partite || '') || (a.ora || '').localeCompare(b.ora || ''))
   }))
+})
+
+const weekendGareTorneoGrouped = computed(() => {
+  // Stesso raggruppamento per categoria delle partite del weekend, ma le gare di torneo
+  // possono avere categoria NULL (il router la deduce quando il torneo ha una sola iscritta):
+  // quelle finiscono in un gruppo in fondo, senza categoria finta.
+  const catMap = {}
+  weekendGareTorneo.value.forEach(g => {
+    const key = g.categoria_id || 0
+    if (!catMap[key]) catMap[key] = []
+    catMap[key].push(g)
+  })
+  const sortedCats = categorie.value
+    .filter(c => catMap[c.id] && !isParentCategory(c, categorie.value))
+    .sort((a, b) => (a.anno || 9999) - (b.anno || 9999))
+  const groups = sortedCats.map(cat => ({
+    cat,
+    gare: catMap[cat.id].sort((a, b) => (a.data || '').localeCompare(b.data || '') || (a.ora || '').localeCompare(b.ora || ''))
+  }))
+  if (catMap[0]) {
+    groups.push({
+      cat: null,
+      gare: catMap[0].sort((a, b) => (a.data || '').localeCompare(b.data || '') || (a.ora || '').localeCompare(b.ora || ''))
+    })
+  }
+  return groups
 })
 
 function getCatName(catId) {
@@ -820,6 +895,13 @@ async function caricaWeekendPartite(weekendId) {
     console.error('Errore caricamento partite weekend:', e)
     weekendPartite.value = []
   }
+  try {
+    const res = await getWeekendGareTorneo(weekendId)
+    weekendGareTorneo.value = res.data || []
+  } catch (e) {
+    console.error('Errore caricamento gare torneo del weekend:', e)
+    weekendGareTorneo.value = []
+  }
 }
 
 function apriModalWeekend(weekend) {
@@ -1012,6 +1094,23 @@ async function esportaPDFWeekend(formato = 'pdf') {
       const aversario = p.avversario || '-'
       const livello = p.livello || '-'
       body.push([data, ora, cf, aversario, livello, campo, indirizzo, mister])
+    })
+  })
+  // Le gare di torneo cadute nelle date del weekend: senza di loro il calendario non e'
+  // completo (chi stampa il PDF non vede le gare di Natale che cadono nel weekend). Barra
+  // grigia 'torneo' per distinguerle dalle categorie delle partite normali.
+  weekendGareTorneoGrouped.value.forEach(g => {
+    const catLabel = g.cat ? `${g.cat.anno} - ${g.cat.nome}` : 'Gare di torneo'
+    body.push(barra(catLabel, 8, 'torneo'))
+    g.gare.forEach(gara => {
+      const isDom = isDomenica(gara.data)
+      const data = formatDate(gara.data) + (isDom ? ' (DOM)' : '')
+      const ora = gara.ora || '-'
+      const campo = gara.campo || '-'
+      const indirizzo = gara.indirizzo || '-'
+      const avversario = gara.avversario || '-'
+      const torneo = `Torneo: ${gara.torneo_nome}`
+      body.push([data, ora, '', avversario, torneo, campo, indirizzo, ''])
     })
   })
   doc.autoTable({
@@ -1569,6 +1668,30 @@ watch(weekendSelezionato, (newVal) => {
   font-weight: 600;
   padding: 0.125rem 0.5rem;
   border-radius: 4px;
+}
+
+.torneo-badge {
+  background: rgba(139, 92, 246, 0.1);
+  color: #8b5cf6;
+  font-weight: 600;
+  padding: 0.125rem 0.5rem;
+  border-radius: 4px;
+}
+
+/* Le gare di torneo nel weekend: stessa card delle partite ma con accento viola, per
+   distinguere a colpo d'occhio cio' che viene dal calendario dei tornei. */
+.partita-card.gara-torneo {
+  border-left: 4px solid #8b5cf6;
+}
+
+.gare-torneo-section {
+  margin-top: 2rem;
+}
+
+.gare-torneo-hint {
+  font-size: 0.8125rem;
+  color: var(--color-text-muted);
+  margin-top: 0.25rem;
 }
 
 .partita-note {
