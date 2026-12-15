@@ -84,6 +84,11 @@ class GiocatoreIn(BaseModel):
 class GaraIn(BaseModel):
     numero: int
     partita_id: Optional[int] = None
+    # Presente quando la riga di gara nasce da una GARA DI TORNEO caduta nel weekend del foglio
+    # (le gare di torneo dentro il foglio del weekend, dal 15/12/2026). Il router in quel caso non
+    # tocca `partite`: niente partita da indovinare per data, niente partita da inventare, niente
+    # mister da sincronizzare — la fonte dei dati logistici resta la gara del torneo.
+    tornei_gara_id: Optional[int] = None
     gara: Optional[str] = None
     data: Optional[date] = None
     campo: Optional[str] = None
@@ -232,6 +237,22 @@ def _crea_convocazione_torneo(data: ConvocazioneIn, db: Session, current_user: U
     esistente = db.query(Convocazione).filter(Convocazione.tornei_gara_id == g.id).first()
     if esistente:
         return {"id": esistente.id, "gia_esistente": True}
+
+    # La gara potrebbe gia' essere convocata DENTRO il foglio del suo weekend (dal 15/12/2026 le
+    # gare di torneo del weekend stanno nel foglio del weekend, richiesta del titolare): creare qui
+    # un secondo foglio per la stessa gara significherebbe due liste di convocati per la stessa
+    # partita, e nessuna delle due sarebbe "quella vera". Il messaggio dice dove si trova il foglio.
+    gia_nel_weekend = db.execute(text("""
+        SELECT w.nome FROM convocazione_gare cg
+        JOIN convocazioni c ON cg.convocazione_id = c.id
+        LEFT JOIN weekend w ON c.weekend_id = w.id
+        WHERE cg.tornei_gara_id = :gid AND c.weekend_id IS NOT NULL
+        LIMIT 1
+    """), {"gid": g.id}).fetchone()
+    if gia_nel_weekend:
+        raise HTTPException(status_code=400, detail=(
+            f"Questa gara e' gia' convocata nel foglio del weekend "
+            f"'{gia_nel_weekend[0] or 'senza nome'}': modifica la convocazione da li'"))
 
     if not data_inizio:
         raise HTTPException(status_code=400, detail=(
@@ -417,7 +438,8 @@ def dettaglio(cid: int, db: Session = Depends(get_db), current_user: Utente = De
                     allenatore_val = mister_manuale_val
 
         result_gare.append({
-            "id": g.id, "partita_id": g.partita_id, "numero": g.numero, "gara": g.gara, "data": g.data,
+            "id": g.id, "partita_id": g.partita_id, "tornei_gara_id": g.tornei_gara_id,
+            "numero": g.numero, "gara": g.gara, "data": g.data,
             "campo": g.campo, "indirizzo": g.indirizzo, "appuntamento": g.appuntamento,
             "inizio_gara": g.inizio_gara, "allenatore": allenatore_val, "allenatori": g.allenatori or [],
             "mister_manuale": mister_manuale_val,
@@ -502,6 +524,31 @@ def crea(data: ConvocazioneIn, db: Session = Depends(get_db), current_user: Uten
     db.flush()
     used_pids = {g.partita_id for g in data.gare if g.partita_id}
     for g in data.gare:
+        if g.tornei_gara_id is not None:
+            # Gara di torneo DENTRO il foglio del weekend (dal 15/12/2026, richiesta del titolare):
+            # nessuna partita da indovinare per data, nessuna da inventare, nessun mister da
+            # sincronizzare su `partite` — la fonte dei dati logistici resta la gara del torneo.
+            # La categoria pero' si verifica: una gara degli Esordienti nel foglio dei Pulcini e'
+            # il foglio sbagliato, e i convocati finiscono in mano all'organizzatore.
+            g_t, g_torneo = _gara_torneo_validata(g.tornei_gara_id, db, current_user)
+            cat_gara = _categoria_gara_torneo(g_t, g_torneo, db)
+            if cat_gara != data.categoria_id:
+                raise HTTPException(status_code=400, detail=(
+                    f"La gara di torneo appartiene alla categoria {cat_gara}, non {data.categoria_id}"))
+            gara = ConvocazioneGara(
+                convocazione_id=c.id, partita_id=None, tornei_gara_id=g.tornei_gara_id,
+                numero=g.numero, gara=g.gara or (g_t.avversario or f"Gara {g_t.numero or 1}"),
+                data=g.data or g_t.data, campo=(g.campo or "").strip() or g_t.campo,
+                indirizzo=(g.indirizzo or "").strip() or g_t.indirizzo,
+                appuntamento=g.appuntamento or g_t.ora_appuntamento,
+                inizio_gara=g.inizio_gara or g_t.ora,
+                allenatore=g.allenatore or g.mister_manuale, allenatori=g.allenatori or [],
+                livello=g.livello)
+            db.add(gara)
+            db.flush()
+            for gk in g.giocatori:
+                db.add(ConvocazioneGiocatore(gara_id=gara.id, persona_id=gk.persona_id, posizione=gk.posizione, non_presente=1 if gk.non_presente else 0))
+            continue
         partita_id = g.partita_id
         dt = g.data or data_inizio
         if not partita_id and dt:
@@ -678,6 +725,29 @@ def aggiorna(cid: int, data: ConvocazioneIn, db: Session = Depends(get_db), curr
     db.query(ConvocazioneGara).filter(ConvocazioneGara.convocazione_id == cid).delete()
     used_pids = {g.partita_id for g in data.gare if g.partita_id}
     for g in data.gare:
+        if g.tornei_gara_id is not None:
+            # Stesso ramo del POST: la riga di una gara di torneo dentro il foglio del weekend non
+            # tocca `partite` e verifica la categoria contro QUELLA del foglio (c.categoria_id, non
+            # il payload: in PUT il foglio esiste gia' e la sua categoria e' la verita').
+            g_t, g_torneo = _gara_torneo_validata(g.tornei_gara_id, db, current_user)
+            cat_gara = _categoria_gara_torneo(g_t, g_torneo, db)
+            if cat_gara != c.categoria_id:
+                raise HTTPException(status_code=400, detail=(
+                    f"La gara di torneo appartiene alla categoria {cat_gara}, non {c.categoria_id}"))
+            gara = ConvocazioneGara(
+                convocazione_id=c.id, partita_id=None, tornei_gara_id=g.tornei_gara_id,
+                numero=g.numero, gara=g.gara or (g_t.avversario or f"Gara {g_t.numero or 1}"),
+                data=g.data or g_t.data, campo=(g.campo or "").strip() or g_t.campo,
+                indirizzo=(g.indirizzo or "").strip() or g_t.indirizzo,
+                appuntamento=g.appuntamento or g_t.ora_appuntamento,
+                inizio_gara=g.inizio_gara or g_t.ora,
+                allenatore=g.allenatore or g.mister_manuale, allenatori=g.allenatori or [],
+                livello=g.livello)
+            db.add(gara)
+            db.flush()
+            for gk in g.giocatori:
+                db.add(ConvocazioneGiocatore(gara_id=gara.id, persona_id=gk.persona_id, posizione=gk.posizione, non_presente=1 if gk.non_presente else 0))
+            continue
         partita_id = g.partita_id
         dt = g.data or c.data_inizio
         if not partita_id and dt:

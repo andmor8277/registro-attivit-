@@ -1861,6 +1861,28 @@ def run_migrations():
                 print(f"Migration warning (ck_convocazioni_uno_dei_due): {e}")
                 conn.rollback()
 
+            # ---- convocazione_gare.tornei_gara_id: le gare di torneo DENTRO il foglio del weekend ----
+            # Dal 15/12/2026 il titolare ha chiesto che le gare di torneo cadute in un weekend stiano
+            # DENTRO il foglio del weekend, non in fogli separati: il mister compila UN foglio per
+            # weekend, con le gare di campionato E quelle di torneo. La riga della gara di torneo e'
+            # un figlio con la FK qui, ON DELETE CASCADE: cancellando la gara dal calendario del
+            # torneo sparisce la riga dal foglio, non il foglio intero — quello resta del weekend con
+            # le sue altre gare. Il CHECK sul padre (uno_dei_due) non cambia: il foglio del weekend ha
+            # weekend_id e basta, e le righe con partita_id e tornei_gara_id insieme sono un errore del
+            # client che qui non si verifica (il router non scrive mai i due insieme).
+            try:
+                conn.execute(text(
+                    "ALTER TABLE convocazione_gare ADD COLUMN IF NOT EXISTS tornei_gara_id INTEGER "
+                    "REFERENCES tornei_gare(id) ON DELETE CASCADE"))
+                conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS ix_convocazione_gare_tornei_gara_id "
+                    "ON convocazione_gare(tornei_gara_id) WHERE tornei_gara_id IS NOT NULL"))
+                conn.commit()
+                print("Migration: Added tornei_gara_id to convocazione_gare")
+            except Exception as e:
+                print(f"Migration warning (convocazione_gare.tornei_gara_id): {e}")
+                conn.rollback()
+
             # ---- tornei.categoria_id: rendere VERO cio' che il modello dichiara dal 2026-11-20 ----
             # `models/partite.py::Torneo.categoria_id` dice `nullable=True` e il commento accanto dice
             # "Nullable dal 2026-11-20", ma la migrazione corrispondente non era mai stata scritta: misurato

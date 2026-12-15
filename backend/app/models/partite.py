@@ -31,6 +31,12 @@ class ConvocazioneGara(Base):
     id = Column(Integer, primary_key=True)
     convocazione_id = Column(Integer, ForeignKey("convocazioni.id", ondelete="CASCADE"))
     partita_id = Column(Integer, nullable=True)
+    # Una riga di gara puo' nascere anche da una GARA DI TORNEO caduta nel weekend del foglio
+    # (dal 15/12/2026: il titolare le vuole DENTRO il foglio del weekend, non in fogli separati).
+    # FK con CASCADE: cancellando la gara dal calendario del torneo sparisce la riga dal foglio,
+    # non il foglio intero — quello resta del weekend e con le sue altre gare. NULL per le gare
+    # di campionato e per quelle aggiunte a mano dal mister.
+    tornei_gara_id = Column(Integer, ForeignKey("tornei_gare.id", ondelete="CASCADE"), nullable=True)
     numero = Column(Integer, nullable=False)
     gara = Column(String(200), nullable=True)
     data = Column(Date, nullable=True)
