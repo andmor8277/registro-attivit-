@@ -536,3 +536,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Convocazioni: il mister convoca le gare di torneo del weekend dalla pagina Convocazioni (chip viola, stesso modal della pagina Tornei, fogli separati per gara)
+
+## [7.27.2] - 2026-12-15
+
+### Added
+- Convocazioni: le gare di torneo stanno DENTRO il foglio del weekend (riga con tornei_gara_id su convocazione_gare, guardia anti-doppio-foglio, cascade sul figlio)
