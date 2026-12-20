@@ -551,3 +551,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Convocazioni: le gare di torneo stanno DENTRO il foglio del weekend (riga con tornei_gara_id su convocazione_gare, guardia anti-doppio-foglio, cascade sul figlio)
+
+## [7.27.3] - 2026-12-20
+
+### Added
+- Convocazioni tornei: la lista bloccata comanda su chi si convoca (modal e foglio weekend, backend compreso); il modal si apre in sola lettura sulle gare gia' nel foglio del weekend e il pulsante Convoca si spegne con il motivo
