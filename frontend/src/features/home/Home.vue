@@ -290,6 +290,13 @@ const convocazioniUpcoming = ref([])
 // Assegnazioni spogliatoi e campi
 const spogliatoi = ref([])
 const campi = ref([])
+// Gli impianti di casa della societa' (campi_da_gioco): servono a isTrasferta per classificare le
+// gare che non hanno casa_fuori. Normalizzati come il campo della gara: minuscole, spazi collassati
+const campiNostri = computed(() => new Set(
+  (campi.value || [])
+    .map(c => (c.etichetta || '').trim().toLowerCase().replace(/\s+/g, ' '))
+    .filter(Boolean)
+))
 const assegSpogliatoioSettimanali = ref({})
 const assegSpogliatoioWeekly = ref({})
 const assegCampoSettimanali = ref({})
@@ -544,7 +551,9 @@ function processMatchesForSubset(filterFn) {
 
   const convFuture = convocazioniUpcoming.value.filter(c => {
     if (!filterFn(c.categoria_id)) return false
-    return c.data_fine ? c.data_fine >= today : (c.data_inizio && c.data_inizio >= today)
+    // Stessa regola di loadConvocazioni e di Convocazioni.vue: data_fine manca = il foglio resta
+    // (le gare passate le filtra per data il ciclo delle gare, qui sotto)
+    return !c.data_fine || c.data_fine >= today
   })
 
   const events = []
@@ -651,6 +660,11 @@ function processMatchesForSubset(filterFn) {
 
       const dataGara = g.data || c.data_inizio
       if (!dataGara) continue
+      // Una gara gia' giocata dentro un foglio ancora aperto non e' una "prossima gara": il 20/12/2026
+      // la gara del 18/12 dentro il foglio 18-23/12 diventava events[0], e con la finestra sulla
+      // prima gara la Panoramica collassava su quel giorno nascondendo tutto il resto del programma
+      // (difetto segnalato dal titolare: "non fa vedere tutte le partite in programma")
+      if (dataGara < today) continue
       // QUI il taglio a 5 caratteri resta, ed e' voluto: questo valore non viene mostrato, finisce in
       // `new Date()` e le due righe sotto (`isNaN(d) continue`) **scartano l'evento** se la data non si
       // forma. Sostituirlo con `senzaSecondi()` sembrerebbe la stessa correzione delle altre e non lo e':
@@ -679,29 +693,13 @@ function processMatchesForSubset(filterFn) {
 
   events.sort((a, b) => a._dt - b._dt)
 
-  // Calcola la finestra temporale della prossima giornata / weekend di gare
-  let winStart = null
-  let winEnd = null
-  if (events.length > 0) {
-    const firstDt = events[0]._dt
-    const dow = firstDt.getDay() // 0=dom, 6=sab
-    if (dow === 6 || dow === 0) {
-      const sab = new Date(firstDt)
-      sab.setDate(sab.getDate() - (dow === 0 ? 1 : 0))
-      const dom = new Date(sab)
-      dom.setDate(sab.getDate() + 1)
-      winStart = getLocalDateStr(sab)
-      winEnd = getLocalDateStr(dom)
-    } else {
-      winStart = getLocalDateStr(firstDt)
-      winEnd = winStart
-    }
-  }
-
-  if (!winStart) return []
-
+  // La Panoramica mostra TUTTE le gare in programma (future e senza risultato), non solo la
+  // giornata della prima: la finestra "giornata/weekend della prima gara" nascondeva il resto --
+  // con la prima gara di mezzo settimana la finestra era un giorno solo, e una gara gia' giocata
+  // dentro un foglio aperto la restringeva al giorno passato (difetto del 20/12/2026: a schermo
+  // restava una sola gara di torneo, etichettata pure "In casa"). Il titolo della sezione resta
+  // "Prossima gara": la prima della lista e' la prossima, e il countdown e' su di lei
   return events
-    .filter(e => e.data >= winStart && e.data <= winEnd)
     .sort((a, b) => (a.data || '').localeCompare(b.data || '') || (a.ora || '').localeCompare(b.ora || ''))
 }
 
@@ -729,6 +727,19 @@ const gareAltreCount = computed(() => prossimeGareAltre.value.length)
 function isTrasferta(g) {
   if (g.casa_fuori === 'fuori') return true
   if (g.casa_fuori === 'casa') return false
+  // Le gare prese dal foglio del weekend (gare di torneo, amichevoli) non hanno casa_fuori: finivano
+  // tutte "In casa" perche' il fallback sotto guarda solo il titolo, e un titolo senza " vs "
+  // ("ROCCA DI PAPA (FM 10)") non dice niente. Il campo decide: se la gara si gioca su uno degli
+  // impianti della societa' (campi_da_gioco, gia' caricati per le assegnazioni) e' in casa, altrimenti
+  // e' in trasferta. Il 20/12/2026 la gara del torneo FM 10 alla RUSTICA -- campo di nessuno dei
+  // nostri -- finiva "In casa" in Panoramica, e il titolare l'ha vista sbagliata
+  const campo = (g.campo || '').trim().toLowerCase().replace(/\s+/g, ' ')
+  if (campo && campiNostri.value.size) {
+    for (const et of campiNostri.value) {
+      if (campo === et || campo.includes(et) || et.includes(campo)) return false
+    }
+    return true
+  }
   const title = (g.title || g.gara || '').toLowerCase()
   const noiBreve = (societaAttiva.value?.nome_breve || '').trim().toLowerCase()
   const noi = (societaAttiva.value?.nome || '').trim().toLowerCase()
@@ -808,7 +819,10 @@ async function loadConvocazioni() {
   const upcoming = []
   try {
     const listRes = await getConvocazioni()
-    const list = (listRes.data || []).filter(cc => cc.data_fine ? cc.data_fine >= today : (cc.data_inizio && cc.data_inizio >= today))
+    // Stessa regola di Convocazioni.vue: un foglio vale finche' dura, e se data_fine manca non lo
+    // scarto per la data di inizio -- le sue gare gia' giocate le esclude il filtro per data della
+    // singola gara in processMatchesForSubset, quelle future devono restare in programma
+    const list = (listRes.data || []).filter(cc => !cc.data_fine || cc.data_fine >= today)
     for (const cc of list) {
       try {
         const detRes = await getConvocazione(cc.id)
