@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.27.3**.
+La versione attuale è **v7.27.4**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -119,6 +119,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.27.4 (2026-12-20)
+
+- Panoramica: tutte le gare in programma (la finestra sulla prima gara nascondeva il resto) e casa/trasferta delle gare di torneo decisa dal campo (prima: sempre In casa)
 ### 🎉 Novità v7.27.3 (2026-12-20)
 
 - Convocazioni tornei: la lista bloccata comanda su chi si convoca (modal e foglio weekend, backend compreso); il modal si apre in sola lettura sulle gare gia' nel foglio del weekend e il pulsante Convoca si spegne con il motivo

@@ -563,3 +563,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Convocazioni tornei: la lista bloccata comanda su chi si convoca (modal e foglio weekend, backend compreso); il modal si apre in sola lettura sulle gare gia' nel foglio del weekend e il pulsante Convoca si spegne con il motivo
+
+## [7.27.4] - 2026-12-20
+
+### Added
+- Panoramica: tutte le gare in programma (la finestra sulla prima gara nascondeva il resto) e casa/trasferta delle gare di torneo decisa dal campo (prima: sempre In casa)
