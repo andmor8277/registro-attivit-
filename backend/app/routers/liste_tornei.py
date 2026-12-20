@@ -61,13 +61,18 @@ def get_amministratore_lista(current_user: Utente = Depends(get_current_user)):
     raise HTTPException(status_code=403, detail="Solo un admin puo' eliminare una lista torneo")
 
 @router.get("/", response_model=list[ListaTorneoOut])
-def get_liste_torneo(categoria_id: Optional[int] = None, societa_id: Optional[int] = Query(None), request: Request = None, db: Session = Depends(get_db), current_user: Utente = Depends(get_current_user)):
+def get_liste_torneo(categoria_id: Optional[int] = None, torneo_id: Optional[int] = Query(None), societa_id: Optional[int] = Query(None), request: Request = None, db: Session = Depends(get_db), current_user: Utente = Depends(get_current_user)):
     sid = get_societa_filter(current_user, societa_id, request)
     query = db.query(ListaTorneo)
     if sid:
         query = query.filter(ListaTorneo.societa_id == sid)
     if categoria_id:
         query = query.filter(ListaTorneo.categoria_id == categoria_id)
+    # Il filtro per torneo serve alla convocazione delle gare di torneo: il roster da cui si sceglie
+    # e' la lista bloccata del torneo per quella categoria, non l'intero tesserato della categoria.
+    # Senza questo filtro il client dovrebbe scaricare TUTTE le liste e cercare la sua a mano.
+    if torneo_id:
+        query = query.filter(ListaTorneo.torneo_id == torneo_id)
     return query.order_by(ListaTorneo.creato_il.desc()).all()
 
 @router.post("/", response_model=ListaTorneoOut)

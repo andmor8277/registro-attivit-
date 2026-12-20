@@ -343,9 +343,25 @@ def _serie_gare(torneo_id: int, db: Session) -> List[dict]:
         SELECT g.id, g.categoria_id, g.numero, g.avversario, g.data, g.ora,
                g.ora_appuntamento, g.campo, g.indirizzo, g.note,
                g.squadra_casa_id, g.squadra_ospite_id, g.gol_casa, g.gol_ospite,
-               c.nome AS categoria_nome, c.anno AS categoria_anno
+               c.nome AS categoria_nome, c.anno AS categoria_anno,
+               cf.weekend_foglio_id, cf.weekend_foglio_nome
         FROM tornei_gare g
         LEFT JOIN categorie c ON c.id = g.categoria_id
+        LEFT JOIN LATERAL (
+            -- Il foglio del weekend che contiene questa gara, se esiste: dal 15/12/2026 le gare di
+            -- torneo dei giorni del weekend stanno DENTRO il foglio del weekend, e la convocazione
+            -- si fa da li'. Il calendario di Tornei usa il campo per SPENGERE il pulsante Convoca
+            -- su quelle gare: aprirlo e farlo salvare sarebbe il "non mi salva" del 20/12/2026 --
+            -- il backend rifiuta con 400 una gara gia' nel weekend, ma solo DOPO che il mister ha
+            -- rifatto il lavoro su un modal che si apriva vuoto.
+            SELECT c2.id AS weekend_foglio_id, w2.nome AS weekend_foglio_nome
+            FROM convocazione_gare cg
+            JOIN convocazioni c2 ON c2.id = cg.convocazione_id
+            LEFT JOIN weekend w2 ON w2.id = c2.weekend_id
+            WHERE cg.tornei_gara_id = g.id
+            ORDER BY c2.id
+            LIMIT 1
+        ) cf ON TRUE
         WHERE g.torneo_id = :tid
         ORDER BY c.anno ASC NULLS LAST, c.nome ASC NULLS LAST,
                  g.data NULLS LAST, g.ora NULLS LAST, g.numero NULLS LAST, g.id

@@ -406,6 +406,11 @@
                   <span class="picker-pos">#{{ pickerPos + 1 }}</span>
                   <span>Seleziona Giocatore</span>
                 </div>
+                <!-- Gara di torneo con lista bloccata: la lista qui sotto e' PIU' CORTA del roster
+                     e senza questa riga sembrerebbe un difetto dei dati invece che la regola -->
+                <p v-if="listaDellaGaraAttiva" class="picker-lista-note">
+                  Lista bloccata: {{ listaDellaGaraAttiva }}
+                </p>
                 <button class="picker-close" @click="closePicker">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                 </button>
@@ -559,7 +564,9 @@ import {
   getConvocazione,
   createConvocazione,
   updateConvocazione,
-  deleteConvocazione
+  deleteConvocazione,
+  getListeTorneo,
+  getGiocatoriLista
 } from '../../api/index.js'
 import { esportaFoglioConvocazione } from '../../core/utils/pdfConvocazione.js'
 import { categoriaDellaGara } from '../../core/utils/tornei.js'
@@ -592,6 +599,10 @@ const pickerGara = ref(null)
 const pickerPos = ref(null)
 const pickerSearch = ref('')
 const pickerGruppoFilter = ref('')
+// Le liste bloccate dei tornei con gare dentro questo foglio: mappa torneo_id -> { nome, ids }.
+// Per quelle righe il selettore propone SOLO chi e' in lista: la lista e' il file consegnato
+// all'organizzatore, e prima del 20/12/2026 qui si pescava da tutto il tesserato della categoria
+const listeTorneoFoglio = ref({})
 const nonConvocatiMode = ref('weekend')
 const nonConvocatiGruppoFilter = ref('')
 const nonConvocatiSearch = ref('')
@@ -658,6 +669,14 @@ function countPerGruppo(gruppo) {
   return pool.filter(p => p.gruppo_nome === gruppo).length
 }
 
+// Il nome della lista bloccata della gara attiva, per l'etichetta nel picker: vuoto se la riga
+// non e' di torneo o il torneo non ha lista per la categoria del foglio
+const listaDellaGaraAttiva = computed(() => {
+  const gara = pickerGara.value !== null ? convocazione.value?.gare?.[pickerGara.value] : null
+  if (!gara?.tornei_gara_id || !gara.torneo_id) return ''
+  return listeTorneoFoglio.value[gara.torneo_id]?.nome || ''
+})
+
 const filteredPickerPlayers = computed(() => {
   const gara = pickerGara.value !== null ? convocazione.value?.gare?.[pickerGara.value] : null
   const currentId = gara && pickerPos.value !== null ? gara.giocatori[pickerPos.value] : null
@@ -665,6 +684,15 @@ const filteredPickerPlayers = computed(() => {
   let available = persone.value
     .filter(p => p.id === currentId || !assignedInGara.has(p.id))
     .sort((a, b) => (a.cognome || '').localeCompare(b.cognome || ''))
+
+  // Le gare di torneo convocano DENTRO la lista bloccata del torneo: la lista e' il file consegnato
+  // all'organizzatore, la fonte ufficiale di chi partecipa. Fino al 20/12/2026 qui si pescava da
+  // tutto il tesserato della categoria e l'iscrizione al torneo era rispettata solo a mano. Se il
+  // torneo non ha lista (o la riga non e' di torneo) nessun filtro: com'era.
+  if (gara?.tornei_gara_id && gara.torneo_id) {
+    const lista = listeTorneoFoglio.value[gara.torneo_id]
+    if (lista) available = available.filter(p => lista.ids.includes(p.id))
+  }
 
   if (pickerGruppoFilter.value) {
     if (pickerGruppoFilter.value === 'Senza gruppo') {
@@ -1238,6 +1266,28 @@ async function nuovaConvocazione() {
   toast.info("Nessun nuovo weekend programmato dal Responsabile. Le convocazioni possono essere create solo sui weekend programmati dal Responsabile in Programmazione Gare.")
 }
 
+// Le liste bloccate dei tornei presenti nel foglio: per le gare di torneo il selettore dei
+// convocati propone SOLO chi e' in lista, perche' la lista e' il file consegnato all'organizzatore
+// e prima del 20/12/2026 qui si pescava da tutto il tesserato della categoria. Un torneo senza
+// lista per la categoria non aggiunge nulla: per quelle righe resta il roster della categoria.
+async function caricaListeTorneo(righeTorneo, categoriaId) {
+  const tornei = new Map()
+  for (const g of righeTorneo) {
+    if (g.torneo_id && !tornei.has(g.torneo_id)) tornei.set(g.torneo_id, g)
+  }
+  const mappa = {}
+  for (const [tid] of tornei) {
+    try {
+      const resL = await getListeTorneo(categoriaId, null, tid)
+      const lista = (resL.data || [])[0]
+      if (!lista) continue
+      const resG = await getGiocatoriLista(lista.id)
+      mappa[tid] = { nome: lista.nome || '', ids: (resG.data || []).map(x => x.persona_id) }
+    } catch (e) { console.error('Errore caricamento lista bloccata del torneo', tid, ':', e) }
+  }
+  listeTorneoFoglio.value = mappa
+}
+
 async function popolaConvocazione(dataInizio, dataFine, weekendId = null) {
   const partite = await caricaPartiteWeekend(dataInizio, dataFine)
   const nomeSocieta = societaAttiva.value?.nome || societaAttiva.value?.nome_breve || 'Noi'
@@ -1412,6 +1462,9 @@ async function caricaConvocazione(id) {
     note: d.note || '',
     gare: gareMappate
   };
+  // Le liste bloccate delle gare di torneo gia' nel foglio salvato: il selettore deve restare
+  // limitato alla lista anche riaprendo il foglio, non solo quando il foglio nasce dal merge
+  await caricaListeTorneo(gareMappate.filter(g => g.tornei_gara_id), d.categoria_id)
   // Integra eventuali mister dai dettagli della gara nei responsabili noti
   for (const g of gareMappate) {
     if (Array.isArray(g.allenatori_dettagli)) {
@@ -1501,6 +1554,9 @@ async function creaConvocazioneDaWeekend(weekend) {
       return categoriaDellaGara(torneo, g) === categoriaId
     }).map(g => ({
       tornei_gara_id: g.id,
+      // Il torneo della riga: serve a risalire alla lista bloccata e limitare il selettore a chi
+      // e' iscritto. Senza, una riga di torneo sarebbe indistinguibile da una di campionato
+      torneo_id: g.torneo_id,
       partita_id: null,
       numero: 0,
       gara: `${g.avversario || 'Gara'}${g.torneo_nome ? ' (' + g.torneo_nome + ')' : ''}`,
@@ -1517,6 +1573,9 @@ async function creaConvocazioneDaWeekend(weekend) {
       livello: ''
     }))
   } catch (e) { console.error('Errore caricamento gare torneo del weekend:', e) }
+  // Le liste bloccate dei tornei con gare nel foglio: le righe di torneo convocranno solo chi e'
+  // in lista, e il selettore deve saperlo PRIMA che il mister scelga
+  await caricaListeTorneo(gareTorneo, categoriaId)
   // Un'unica lista cronologica: il foglio si legge dal primo all'ultimo giorno del weekend,
   // campionato e torneo insieme, e le gare si rinumerano dopo il merge.
   const tutte = [...gare, ...gareTorneo].sort((a, b) =>
@@ -2672,6 +2731,13 @@ li.off .pnum { background: rgba(220, 38, 38, 0.12); color: #b91c1c; }
   background: var(--color-surface);
 }
 .picker-title { display: flex; align-items: center; gap: 0.5rem; }
+/* L'etichetta della lista bloccata nel picker: verde come nel modal di Tornei, stessa regola */
+.picker-lista-note {
+  margin: 0.5rem 1rem 0;
+  font-size: 0.72rem; color: var(--color-success); background: var(--color-success-soft);
+  border-left: 2px solid var(--color-success); padding: 0.375rem 0.5rem;
+  border-radius: 6px;
+}
 .picker-pos {
   background: #dc2626;
   color: #fff;

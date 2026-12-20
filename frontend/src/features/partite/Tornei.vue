@@ -274,8 +274,19 @@
               <!-- La convocazione si può fare anche da sola lettura? No: e' una scrittura, e il gate e'
                    lo stesso del backend. Ma non e' legata a solaLettura, che governa il torneo: un mister
                    convoca la SUA gara senza poter cancellare il torneo -->
+              <!-- Gara gia' DENTRO il foglio del weekend: spento con il motivo, perche' aprire il modal
+                   e farlo rifiutare al salvataggio era il "non mi salva" del 20/12/2026. La convocazione
+                   di quelle gare si fa dalla pagina Convocazioni, dentro il foglio del weekend -->
+              <button v-if="g.weekend_foglio_id" class="btn-icon" disabled
+                      :title="'Convocata nel foglio del weekend \'' + (g.weekend_foglio_nome || '') + '\': la convocazione si modifica dalla pagina Convocazioni'">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
+                  <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/>
+                  <circle cx="9" cy="7" r="4"/>
+                  <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/>
+                </svg>
+              </button>
               <button
-                v-if="categoriaDellaGara(t, g)"
+                v-else-if="categoriaDellaGara(t, g)"
                 class="btn-icon"
                 @click="apriConvocazione(t, g, sez)"
                 title="Convoca i giocatori per questa gara">
@@ -326,8 +337,17 @@
                 <!-- Anche qui il pulsante c'e', spento: una gara "senza categoria" che non mostra
                      nessun invito alla convocazione sembra un difetto dei dati, e il mister va a
                      cercare altrove. Spento con il motivo e' una risposta, assente ne' e' una -->
+                <!-- Stessa regola della vista admin per le gare gia' nel foglio del weekend -->
+                <button v-if="g.weekend_foglio_id" class="btn-icon" disabled
+                        :title="'Convocata nel foglio del weekend \'' + (g.weekend_foglio_nome || '') + '\': la convocazione si modifica dalla pagina Convocazioni'">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
+                    <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/>
+                    <circle cx="9" cy="7" r="4"/>
+                    <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/>
+                  </svg>
+                </button>
                 <button
-                  v-if="categoriaDellaGara(t, g)"
+                  v-else-if="categoriaDellaGara(t, g)"
                   class="btn-icon"
                   @click="apriConvocazione(t, g, sez)"
                   title="Convoca i giocatori per questa gara">

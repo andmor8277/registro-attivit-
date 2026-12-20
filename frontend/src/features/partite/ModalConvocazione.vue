@@ -36,30 +36,43 @@
               <span v-if="gara?.campo">{{ gara.campo }}<template v-if="gara?.indirizzo"> — {{ gara.indirizzo }}</template></span>
             </p>
 
+            <!-- Gara gia' convocata dentro il foglio del weekend: qui si legge, la scrittura e' la
+                 pagina Convocazioni. Mostrare un foglio vuoto editabile che il backend rifiuterebbe
+                 al salvataggio era esattamente il "non mi salva" del 20/12/2026 -->
+            <p v-if="convSolaLettura" class="conv-avviso">
+              Questa gara e' convocata nel foglio del weekend<template v-if="convWeekendNome"> «{{ convWeekendNome }}»</template>:
+              la convocazione si modifica dalla pagina <strong>Convocazioni</strong>.
+            </p>
+
             <div class="conv-colonna">
               <h4 class="conv-titolo">Convocati ({{ convConvocati.length }})</h4>
               <p v-if="!convConvocati.length" class="suggerimento">
-                Nessuno convocato ancora. Aggiungi i giocatori dalla lista qui sotto.
+                {{ convSolaLettura
+                   ? 'Nessuno convocato: la convocazione di questa gara si fa dalla pagina Convocazioni.'
+                   : 'Nessuno convocato ancora. Aggiungi i giocatori dalla lista qui sotto.' }}
               </p>
               <div v-for="(c, i) in convConvocatiDettaglio" :key="c.persona.id" class="conv-riga"
                    :class="{ assente: convAssenti.includes(c.persona.id) }">
                 <span class="conv-pos">{{ c.posizione }}</span>
                 <span class="conv-nome">{{ c.persona.cognome }} {{ c.persona.nome }}</span>
-                <span class="conv-ordinamento">
+                <span v-if="!convSolaLettura" class="conv-ordinamento">
                   <button class="btn-mini" @click="spostaConvocato(i, -1)" :disabled="i === 0" title="Sposta su">▲</button>
                   <button class="btn-mini" @click="spostaConvocato(i, 1)" :disabled="i === convConvocatiDettaglio.length - 1" title="Sposta giù">▼</button>
                 </span>
-                <button class="btn-mini leva" :class="{ on: convAssenti.includes(c.persona.id) }"
+                <button v-if="!convSolaLettura" class="btn-mini leva" :class="{ on: convAssenti.includes(c.persona.id) }"
                         @click="scambiaAssente(c.persona.id)"
                         title="Segna presente o assente in gara">
                   {{ convAssenti.includes(c.persona.id) ? 'assente' : 'presente' }}
                 </button>
-                <button class="btn-mini pericolo" @click="togliConvocato(c.persona.id)" title="Togli dalla convocazione">✕</button>
+                <button v-if="!convSolaLettura" class="btn-mini pericolo" @click="togliConvocato(c.persona.id)" title="Togli dalla convocazione">✕</button>
               </div>
             </div>
 
-            <div class="conv-colonna">
+            <div v-if="!convSolaLettura" class="conv-colonna">
               <h4 class="conv-titolo">Da convocare ({{ convNonConvocati.length }})</h4>
+              <p v-if="convListaNome" class="conv-lista-note" :title="'Roster: la lista bloccata consegnata all\'organizzatore'">
+                Lista bloccata: {{ convListaNome }}
+              </p>
               <input v-model="convRicerca" class="conv-ricerca" placeholder="Cerca per cognome o nome…" />
               <div v-for="p in convNonConvocati" :key="p.id" class="conv-riga">
                 <span class="conv-nome">{{ p.cognome }} {{ p.nome }}</span>
@@ -100,7 +113,10 @@
             {{ convExport ? 'Genero…' : 'Foglio convocazione (immagine)' }}
           </button>
           <button class="btn-primary" @click="salvaConvocazione"
-                  :disabled="convSalvataggio || convCaricamento">
+                  :disabled="convSalvataggio || convCaricamento || convSolaLettura"
+                  :title="convSolaLettura
+                          ? 'La convocazione di questa gara si modifica dalla pagina Convocazioni'
+                          : 'Salva il foglio di convocazione di questa gara'">
             {{ convSalvataggio ? 'Salvataggio…' : 'Salva convocazione' }}
           </button>
         </div>
@@ -117,7 +133,8 @@
 // gara sola.
 import { ref, computed, watch } from 'vue'
 import {
-  getPersone, getConvocazione, getConvocazioneDiGaraTorneo, creaConvocazioneTorneo, salvaConvocazioneTorneo
+  getPersone, getConvocazione, getConvocazioneDiGaraTorneo, creaConvocazioneTorneo, salvaConvocazioneTorneo,
+  getListeTorneo, getGiocatoriLista
 } from '../../api/index.js'
 // IL FOGLIO DI CONVOCAZIONE, la stessa funzione che usa la pagina Convocazioni il venerdi'. Non se ne
 // scrive una seconda copia qui: due fogli di stile sono due documenti che il giorno dopo non si
@@ -148,6 +165,15 @@ const convCaricamento = ref(false)
 const convSalvataggio = ref(false)
 const convExport = ref(false)         // mentre il foglio si genera, perche' jsPDF ci mette un secondo
 const erroreConv = ref('')
+// Il nome della lista bloccata da cui si convoca, se il torneo ne ha una per la categoria della
+// gara: e' l'etichetta che dice al mister DA DOVE sta scegliendo. Vuota = il torneo non ha lista
+// e il roster resta l'intero tesserato della categoria (tornei vecchi, com'era)
+const convListaNome = ref('')
+// La gara e' gia' convocata DENTRO il foglio del weekend: il modal si apre in sola lettura con i
+// convocati gia' scritti e il rimando alla pagina Convocazioni, invece di far rifare il lavoro su
+// un foglio vuoto e rifiutarlo al salvataggio (il "non mi salva" del 20/12/2026)
+const convSolaLettura = ref(false)
+const convWeekendNome = ref('')
 
 const convNonConvocati = computed(() => {
   const q = convRicerca.value.trim().toLowerCase()
@@ -181,24 +207,70 @@ async function apri() {
   convConvocati.value = []
   convAssenti.value = []
   convRoster.value = []
+  convListaNome.value = ''
+  convSolaLettura.value = false
+  convWeekendNome.value = ''
   convCaricamento.value = true
 
   const t = props.torneo
   const g = props.gara
   const catId = categoriaDellaGara(t, g)
   try {
-    // Il roster della categoria della gara, non quella della sezione: sono la stessa cosa finche' la
-    // gara ha una categoria, e quando non ce l'ha qui si ferma con un messaggio invece di proporre i
-    // ragazzi di una categoria a caso
-    const res = await getPersone(catId)
-    convRoster.value = (res.data || []).slice().sort((a, b) =>
-      String(a.cognome).localeCompare(String(b.cognome), 'it', { sensitivity: 'base' }))
+    // Il roster e' la LISTA BLOCCATA del torneo per la categoria della gara, quando esiste: e' il
+    // file consegnato all'organizzatore, la fonte ufficiale di chi partecipa. Fino al 20/12/2026
+    // qui c'erano TUTTI i tesserati della categoria e nessun controllo fermava un ragazzo fuori
+    // lista: l'iscrizione al torneo era rispettata solo a mano. Se il torneo non ha lista (tornei
+    // vecchi, liste mai aperte) si ripiega sui tesserati della categoria, com'era: il vincolo nasce
+    // e muore con la lista bloccata.
+    if (catId) {
+      try {
+        const resL = await getListeTorneo(catId, null, t.id)
+        const lista = (resL.data || [])[0]
+        if (lista) {
+          const resG = await getGiocatoriLista(lista.id)
+          // Nel response di /giocatori `id` e' la riga della lista: la persona e' `persona_id`
+          convRoster.value = (resG.data || []).map(x => ({
+            id: x.persona_id, cognome: x.cognome || '', nome: x.nome || '',
+            gruppo_nome: x.gruppo_nome || ''
+          }))
+          convListaNome.value = lista.nome || ''
+        }
+      } catch (e) { console.error('Errore caricamento lista bloccata del torneo:', e) }
+    }
+    const perCognome = (a, b) => String(a.cognome).localeCompare(String(b.cognome), 'it', { sensitivity: 'base' })
+    if (!convListaNome.value) {
+      // Il roster della categoria della gara, non quella della sezione: sono la stessa cosa finche' la
+      // gara ha una categoria, e quando non ce l'ha qui si ferma con un messaggio invece di proporre i
+      // ragazzi di una categoria a caso
+      const res = await getPersone(catId)
+      convRoster.value = (res.data || []).slice().sort(perCognome)
+    } else {
+      convRoster.value = convRoster.value.slice().sort(perCognome)
+    }
 
     // Se il foglio esiste gia' si riparte da quello che c'e' in banca dati: aprire la convocazione di
     // una gara gia' convocata e premere Salva senza toccare niente NON deve azzerare i convocati
     const esistente = await getConvocazioneDiGaraTorneo(g.id)
     const foglio = (esistente.data || [])[0]
     if (foglio) {
+      // La ricerca ora trova ANCHE il foglio del weekend che contiene la gara (la riga di
+      // convocazione_gare porta tornei_gara_id). Quello e' il foglio vero per la pagina Convocazioni:
+      // qui si mostra in sola lettura con il rimando, non un foglio vuoto da rifare che il backend
+      // rifiuterebbe al salvataggio
+      if (foglio.weekend_id) {
+        convSolaLettura.value = true
+        convWeekendNome.value = foglio.weekend_nome || ''
+        const det = await getConvocazione(foglio.id)
+        const gareF = det.data.gare || []
+        const garaF = gareF.find(x => x.tornei_gara_id === g.id) || gareF[0]
+        const lista = (garaF?.giocatori || []).slice().sort((a, b) => a.posizione - b.posizione)
+        convConvocati.value = lista.map(x => x.persona_id)
+        convAssenti.value = lista.filter(x => x.non_presente).map(x => x.persona_id)
+        // Un ragazzo convocato e poi uscito dalla lista non e' piu' nel roster: tenerlo lo mostrerebbe
+        // come "senza nome". I convocati veri restano quelli del foglio del weekend
+        convConvocati.value = convConvocati.value.filter(pid => convRoster.value.some(p => p.id === pid))
+        return
+      }
       convId.value = foglio.id
       convNota.value = foglio.note || ''
       const det = await getConvocazione(foglio.id)
@@ -248,6 +320,14 @@ function spostaConvocato(indice, verso) {
 
 async function salvaConvocazione() {
   erroreConv.value = ''
+  // Sola lettura = il foglio vero e' quello del weekend: qui non si scrive niente, e il pulsante
+  // e' comunque disabilitato. La guardia in codice e' la seconda rete, non la prima
+  if (convSolaLettura.value) {
+    erroreConv.value = convWeekendNome.value
+      ? `Questa gara e' convocata nel foglio del weekend '${convWeekendNome}': si modifica dalla pagina Convocazioni`
+      : 'Questa gara e\' convocata nel foglio del weekend: si modifica dalla pagina Convocazioni'
+    return
+  }
   const t = props.torneo
   const g = props.gara
   const catId = categoriaDellaGara(t, g)
@@ -381,6 +461,20 @@ async function esportaConvocazionePDF(formato = 'pdf') {
   font-size: 0.75rem; color: var(--color-info); background: var(--color-info-soft);
   border-left: 2px solid var(--color-info); padding: 0.5rem 0.625rem;
   border-radius: 6px; margin: 0 0 1rem;
+}
+/* L'avviso di sola lettura: la gara e' nel foglio del weekend e qui non si scrive. Giallo, perche'
+   non e' un errore: e' un rimando a dove si fa il lavoro */
+.conv-avviso {
+  font-size: 0.78rem; color: var(--color-warning); background: var(--color-warning-soft);
+  border-left: 2px solid var(--color-warning); padding: 0.5rem 0.625rem;
+  border-radius: 6px; margin: 0 0 0.75rem;
+}
+/* L'etichetta della lista bloccata da cui si sta scegliendo: senza, una colonna di 20 nomi al
+   posto dei 47 tesserati sembrerebbe un difetto dei dati invece che la regola */
+.conv-lista-note {
+  font-size: 0.72rem; color: var(--color-success); background: var(--color-success-soft);
+  border-left: 2px solid var(--color-success); padding: 0.375rem 0.5rem;
+  border-radius: 6px; margin: 0 0 0.4rem;
 }
 .stato { padding: 2rem; text-align: center; color: var(--color-text-muted); font-size: 0.875rem; }
 .stato.piccolo { padding: 0.75rem; font-size: 0.8125rem; }

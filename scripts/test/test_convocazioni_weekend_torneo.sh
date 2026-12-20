@@ -41,6 +41,11 @@ tok() {
 det() { curl -s --max-time 25 "$@" | python3 -c "import sys,json
 try: print(json.load(sys.stdin).get('detail',''))
 except Exception: print('')" 2>/dev/null; }
+# la risposta contiene una data id? (stesso helper di test_convocazioni_torneo.sh)
+contiene_id() { curl -s --max-time 25 "$1" -H "Authorization: Bearer $2" | python3 -c "import sys,json
+try: d=json.load(sys.stdin)
+except Exception: print('')
+print('si' if isinstance(d,list) and any(t.get('id')==$3 for t in d) else 'no')" 2>/dev/null; }
 jq1() { curl -s --max-time 25 "$1" -H "Authorization: Bearer $2" | python3 -c "import sys,json
 try: d=json.load(sys.stdin)
 except Exception: print(''); raise SystemExit
@@ -105,6 +110,8 @@ q "INSERT INTO persone (nome, cognome, societa_id, categoria_id, data_nascita) V
      ('Alpha', '${P}G1', $SOC, $CA, '2016-01-05'),
      ('Bravo', '${P}G2', $SOC, $CA, '2016-02-06');" >/dev/null
 PG1=$(q "SELECT id FROM persone WHERE cognome='${P}G1'")
+# Il secondo ragazzo serve alla sezione della lista bloccata: e' quello FUORI lista da rifiutare
+PG2=$(q "SELECT id FROM persone WHERE cognome='${P}G2'")
 
 q "INSERT INTO utenti (username,password_hash,societa_id,is_admin,is_super_admin,ruolo)
    VALUES ('$U','$HASH',$SOC,1,0,NULL);" >/dev/null
@@ -112,6 +119,15 @@ TOK=$(tok "$U" "$PW")
 [ -z "$TOK" ] && { echo "  FAIL prerequisito: login admin di prova"; echo "  0 passati, 1 falliti (prerequisiti)"; exit 1; }
 TID=$(post_id "$D/tornei/" "{\"nome\":\"$P WINTER CUP\",\"categorie_id\":[$CA,$CB]}" "$TOK")
 [ -z "$TID" ] && { echo "  FAIL prerequisito: creazione torneo di prova"; echo "  0 passati, 1 falliti (prerequisiti)"; exit 1; }
+
+# La lista bloccata della categoria A NASCE col torneo (una per categoria iscritta: il backend la
+# crea da solo, e il vincolo ux_liste_torneo_torneo_categoria impedisce i doppioni). Qui ci metto
+# DENTRO PG1 perche' le sezioni sotto convocrano; PG2 resta fuori ed e' il ragazzo che le guardie
+# devono rifiutare. Una lista vuota rifiuterebbe chiunque — ed e' proprio la regola: si convoca
+# solo da chi e' iscritto al file consegnato all'organizzatore.
+LWK=$(q "SELECT id FROM liste_torneo WHERE torneo_id=$TID AND categoria_id=$CA")
+q "INSERT INTO liste_torneo_giocatori (lista_id, persona_id, ordine) VALUES ($LWK,$PG1,1);" >/dev/null
+[ -z "$LWK" ] && { echo "  FAIL prerequisito: la lista bloccata del torneo di prova non esiste"; echo "  0 passati, 1 falliti (prerequisiti)"; exit 1; }
 
 gara_id() { curl -s --max-time 25 -X POST "$D/tornei/$TID/gare" -H "Content-Type: application/json" \
   -H "Authorization: Bearer $TOK" -d "$1" | python3 -c "import sys,json
@@ -170,7 +186,33 @@ ck "Convoca dalla pagina Tornei su una gara gia' nel foglio del weekend -> 400" 
 ck "il messaggio rimanda al foglio del weekend" "$(printf '%s' "$DET4" | grep -oc "gia' convocata nel foglio del weekend")" "1"
 
 echo
-echo "=== 5. cancellare la gara dal calendario toglie la riga dal foglio, non il foglio ==="
+echo "=== 5. la lista bloccata comanda anche nel foglio del weekend ==="
+# Dal 20/12/2026: la lista del torneo e' il file consegnato all'organizzatore. Il foglio del weekend
+# contiene le gare di torneo, quindi e' ANCHE lui un posto dove si potrebbe convocare fuori lista:
+# senza il controllo sarebbe la porta laterale. La lista (riempita nel setup con PG1 dentro, PG2
+# fuori) e' quella nata col torneo: crearne una seconda sarebbe una violazione di chiave, non un test.
+WBODY5="{\"categoria_id\":$CA,\"weekend_id\":$WID,\"data_inizio\":\"2026-12-18\",\"gare\":[
+  {\"numero\":1,\"tornei_gara_id\":$GA1,\"gara\":\"${P}-ROCCA (${P} WINTER CUP)\",\"data\":\"2026-12-19\",\"campo\":\"Campo $P\",\"giocatori\":[{\"persona_id\":$PG2,\"posizione\":1,\"non_presente\":false}]},
+  {\"numero\":2,\"gara\":\"${P} MANUALE\",\"data\":\"2026-12-20\",\"giocatori\":[]}]}"
+RC=$(put_cod "$D/convocazioni/$CID" "$WBODY5" "$TOK")
+ck "il PUT del weekend rifiuta un convocato fuori lista" "$RC" "400"
+DET5=$(det -X PUT "$D/convocazioni/$CID" -H "Content-Type: application/json" -H "Authorization: Bearer $TOK" -d "$WBODY5")
+ck "il messaggio nomina la lista bloccata" "$(printf '%s' "$DET5" | grep -oc "lista bloccata")" "1"
+WBODY5OK="{\"categoria_id\":$CA,\"weekend_id\":$WID,\"data_inizio\":\"2026-12-18\",\"gare\":[
+  {\"numero\":1,\"tornei_gara_id\":$GA1,\"gara\":\"${P}-ROCCA (${P} WINTER CUP)\",\"data\":\"2026-12-19\",\"campo\":\"Campo $P\",\"giocatori\":[{\"persona_id\":$PG1,\"posizione\":1,\"non_presente\":false}]},
+  {\"numero\":2,\"gara\":\"${P} MANUALE\",\"data\":\"2026-12-20\",\"giocatori\":[]}]}"
+RC=$(put_cod "$D/convocazioni/$CID" "$WBODY5OK" "$TOK")
+ck "con il giocatore DENTRO lista il PUT passa" "$RC" "200"
+# La ricerca per gara deve trovare ANCHE il foglio del weekend che contiene la gara (ramo figlio
+# dell'UNION: convocazione_gare.tornei_gara_id). Prima del 20/12/2026 restituiva vuoto: il modal di
+# Tornei si apriva vuoto su una gara gia' convocata, ed e' il "non mi salva" riferito dal titolare.
+ck "la ricerca per gara trova il foglio del WEEKEND che contiene la gara" \
+   "$(contiene_id "$D/convocazioni/?tornei_gara_id=$GA1" "$TOK" "$CID")" "si"
+ck "e la ricerca dice che e' un foglio con weekend" \
+   "$(jq1 "$D/convocazioni/?tornei_gara_id=$GA1" "$TOK" "weekend_id")" "$WID"
+
+echo
+echo "=== 6. cancellare la gara dal calendario toglie la riga dal foglio, non il foglio ==="
 COD5=$(del_cod "$D/tornei/$TID/gare/$GA1" "$TOK")
 ck "la gara si cancella dal calendario" "$COD5" "200"
 ck "il foglio esiste ancora" "$(jq1 "$D/convocazioni/$CID" "$TOK" "id")" "$CID"

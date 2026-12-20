@@ -24,6 +24,9 @@ const BASE = process.env.THOF_UI_BASE || 'http://192.168.178.133:3000'
 const PW = process.argv[2]
 const UTENTE_MISTER = process.argv[3] || 'demo_tornei_mister1'
 const UTENTE_DIRIGENTE = process.argv[4] || 'demo_tornei_dirigente'
+// L'id del torneo demo: serve allo scenario "cache stante", che crea il foglio del weekend DA LA'
+// PAGINA (fetch col cookie di sessione) e ha bisogno di sapere quale torneo leggere
+const TID_DEMO = process.argv[5] || ''
 // Vengono da prepara_demo_tornei.sh: se li cambi li', cambiali anche qui
 const NOME_TORNEO = '__demo_tornei__-WINTER CUP'
 const CAT_PULCINI = '19'
@@ -34,6 +37,9 @@ const CAT_PULCINI = '19'
 const CAT_NON_MIA = '26'
 const GARA_CON_CATEGORIA = 'Real Junior'
 const GARA_ORFANA = 'Amichevole fuori calendario'
+// La seconda gara dei Pulcini: il demo la mette DENTRO il foglio del weekend, ed e' la gara su cui
+// il pulsante Convoca deve essere spento (la convocazione si fa dalla pagina Convocazioni)
+const GARA_NEL_WEEKEND = 'Atletico Sud'
 const OUT = process.env.THOF_UI_OUT || '/tmp/opencode/ui-conv'
 
 const PORT = 9223   // porta diversa da ui_tornei.cjs: i due test possono girare in sequenza
@@ -153,6 +159,12 @@ const LEGGI_MODAL = `(() => {
         leva: r.querySelector('.btn-mini.leva')?.innerText.trim() || null
       }))
     })),
+    // Il modal in SOLA LETTURA (gara gia' dentro il foglio del weekend): l'avviso giallo dice dove
+    // si fa il lavoro, la colonna "Da convocare" non c'e', e Salva e' spento
+    avviso: m.querySelector('.conv-avviso')?.innerText.trim() || null,
+    listaNota: m.querySelector('.conv-lista-note')?.innerText.trim() || null,
+    salvaDisabilitato: [...(m.querySelectorAll('.modal-footer .btn-primary') || [])]
+      .filter(b => /Salva/.test(b.innerText)).some(b => b.disabled),
     errore: m.querySelector('.messaggio.errore')?.innerText.trim() || null
   }
 })()`
@@ -355,12 +367,20 @@ function clicConvocaRiga(nome) {
 
   const conCat = p.gare.find(g => g.avversario === GARA_CON_CATEGORIA)
   const orfana = p.orfane.find(g => g.avversario === GARA_ORFANA)
+  const nelWeekend = p.gare.find(g => g.avversario === GARA_NEL_WEEKEND)
   ck(`la gara "${GARA_CON_CATEGORIA}" e' in calendario`, !!conCat, true)
   ck('la gara con categoria offre Convoca', conCat && conCat.convoca, true)
   ck(`la gara senza categoria "${GARA_ORFANA}" e' in calendario`, !!orfana, true)
   ck('e non offre un Convoca attivo', orfana && orfana.convoca, false)
   ck('il pulsante spento dice perche\', invece di sparire e basta',
      /non ha una categoria/.test((orfana && orfana.motivoConvocaSpento) || ''), true)
+  // La gara DENTRO il foglio del weekend: il Convoca deve essere SPENTO con il motivo, perche'
+  // aprirlo e farlo rifiutare al salvataggio era il "non mi salva" del 20/12/2026. L'asserzione
+  // distingue "spento perche' nel weekend" da "spento perche' senza categoria": il motivo e' diverso
+  ck(`la gara "${GARA_NEL_WEEKEND}" e' in calendario`, !!nelWeekend, true)
+  ck('e NON offre un Convoca attivo (e\' nel foglio del weekend)', nelWeekend && nelWeekend.convoca, false)
+  ck('il motivo del pulsante spento rimanda al foglio del weekend',
+     /foglio del weekend/.test((nelWeekend && nelWeekend.motivoConvocaSpento) || ''), true)
   await shot('01-calendario-mister')
 
   // -------------------------------------------------- il modal della convocazione
@@ -386,6 +406,13 @@ function clicConvocaRiga(nome) {
   const col = (t) => (m.colonne.find(c => t.test(c.titolo)) || { righe: [] })
   ck('il foglio parte vuoto, e la pagina lo dice', col(/Convocati/).righe.length, 0)
   ck('il roster della categoria e\' popolato', col(/Da convocare/).righe.length > 0, true)
+  // Il roster e' la LISTA BLOCCATA del torneo, non l'intero tesserato della categoria: il demo mette
+  // 3 ragazzi in lista e la categoria ne ha 43, quindi "3 esatti" distingue la lista dal roster. La
+  // nota col nome della lista e' cio' che dice al mister DA DOVE sta scegliendo
+  ck('il roster e\' la lista bloccata: 3 ragazzi, non i 43 tesserati della categoria',
+     col(/Da convocare/).righe.length, 3)
+  ck('la nota dice che si sta scegliendo dalla lista bloccata',
+     /Lista bloccata:/.test(m.listaNota || ''), true)
   await shot('02-modal-vuoto')
 
   // -------------------------------------------------- convoco due ragazzi
@@ -447,6 +474,51 @@ function clicConvocaRiga(nome) {
   ck('e nasce con il suo pulsante Convoca',
      (p.gare.find(g => g.avversario === nuovaGara) || {}).convoca, true)
   await shot('05-gara-del-mister')
+
+  // ==================================================== IL MODAL IN SOLA LETTURA (cache stante)
+  // Il pulsante Convoca e' spento solo se il calendario SA che la gara e' nel foglio del weekend. Ma
+  // il calendario si carica UNA volta: se il foglio nasce MENTRE la pagina e' aperta (un altro
+  // responsabile convoca dalla pagina Convocazioni), il bottone resta acceso nel DOM e il modal si
+  // apre. E' esattamente il "non mi salva" del 20/12/2026: il modal si apriva VUOTO, il mister
+  // rifaceva il lavoro, e il backend rifiutava tutto al salvataggio. La sola lettura e' la rete che
+  // lo salva: avviso giallo, nessuna colonna di scrittura, Salva spento. Lo scenario si riproduce
+  // davvero: il foglio si crea DA LA' PAGINA (fetch col cookie di sessione), senza ricaricare, e si
+  // preme il Convoca ancora acceso del DOM vecchio.
+  console.log('--- il foglio del weekend nasce MENTRE la pagina e\' aperta: il modal deve aprirsi in sola lettura ---')
+  const esitoFoglio = await evalJS(`(async () => {
+    try {
+      // Il mister non puo' creare un weekend (e' del staff): si usa quello che il demo ha gia'
+      // creato. La convocazione invece puo' scriverla lui, ed e' quello che conta: da un'altra
+      // finestra il foglio del weekend con questa gara nasce MENTRE la pagina e' aperta.
+      const wks = await (await fetch('/api/weekend/')).json()
+      const wk = (wks || []).find(w => w.nome === '__demo_tornei__ WEEKEND')
+      if (!wk) return 'weekend del demo non trovato: ' + JSON.stringify(wks).slice(0, 150)
+      const t = await (await fetch('/api/tornei/${TID_DEMO}')).json()
+      const gara = (t.gare || []).find(g => g.avversario === '${nuovaGara}')
+      if (!gara) return 'gara non trovata nel torneo ${TID_DEMO}'
+      const c = await fetch('/api/convocazioni/', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ categoria_id: gara.categoria_id, weekend_id: wk.id, data_inizio: '2026-12-17',
+          gare: [{ numero: 1, tornei_gara_id: gara.id, gara: gara.avversario, data: gara.data, giocatori: [] }] }) })
+      const foglio = await c.json()
+      return foglio.id ? 'ok' : 'foglio: ' + JSON.stringify(foglio).slice(0, 200)
+    } catch (e) { return 'eccezione: ' + e.message }
+  })()`, { awaitPromise: true })
+  ck('il foglio del weekend con la gara del mister si crea da pagina', esitoFoglio, 'ok')
+  // Il DOM e' VOLUTAMENTE stante: il bottone risulta ancora acceso, ed e' quello che si preme
+  await clickReale(clicConvoca(nuovaGara))
+  await evalJS(`new Promise(res => { let n=0; const t=setInterval(() => {
+    if (document.querySelector('.modal-conv') || ++n > 30) { clearInterval(t); res(true) } }, 150) })`,
+    { awaitPromise: true })
+  await sleep(1000)
+  m = await evalJS(LEGGI_MODAL)
+  if (!m) throw new Error('il modal non si e\' aperto nello scenario cache stante')
+  ck('il modal si apre con l\'avviso di sola lettura', /foglio del weekend/.test(m.avviso || ''), true)
+  ck('non c\'e\' la colonna "Da convocare": qui non si scrive',
+     m.colonne.some(c => /Da convocare/.test(c.titolo)), false)
+  ck('il pulsante Salva e\' spento', m.salvaDisabilitato, true)
+  await shot('06-modal-sola-lettura')
+  await clickReale(`document.querySelector('.modal-conv .modal-footer .btn-secondary')`)
+  await sleep(500)
 
   // ==================================================== L'URL DI UNA CATEGORIA CHE NON È LA SUA
   // Il tendino ora il mister non ce l'ha, ma `categoriaFiltro` nasce anche da `route.params.id`: scrivere

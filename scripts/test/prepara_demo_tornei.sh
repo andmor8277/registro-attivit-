@@ -19,7 +19,11 @@ CATE=26   # 2015 - Esordienti
 pulisci() {
   # Anche il nome "P-WINTER CUP": residuo del $P dimenticato in bash, ripulito qui perche' il
   # pattern sotto non lo intercetta
-  q "DELETE FROM tornei_gare WHERE torneo_id IN (SELECT id FROM tornei WHERE nome LIKE '$P%' OR nome LIKE 'P-WINTER CUP%');
+  q "DELETE FROM convocazione_giocatori WHERE gara_id IN (SELECT id FROM convocazione_gare WHERE convocazione_id IN (SELECT id FROM convocazioni WHERE weekend_id IN (SELECT id FROM weekend WHERE nome LIKE '$P%')));
+     DELETE FROM convocazione_gare WHERE convocazione_id IN (SELECT id FROM convocazioni WHERE weekend_id IN (SELECT id FROM weekend WHERE nome LIKE '$P%'));
+     DELETE FROM convocazioni WHERE weekend_id IN (SELECT id FROM weekend WHERE nome LIKE '$P%');
+     DELETE FROM weekend WHERE nome LIKE '$P%';
+     DELETE FROM tornei_gare WHERE torneo_id IN (SELECT id FROM tornei WHERE nome LIKE '$P%' OR nome LIKE 'P-WINTER CUP%');
      DELETE FROM tornei_categorie WHERE torneo_id IN (SELECT id FROM tornei WHERE nome LIKE '$P%' OR nome LIKE 'P-WINTER CUP%');
      DELETE FROM liste_torneo_giocatori WHERE lista_id IN (SELECT id FROM liste_torneo WHERE nome LIKE '$P%' OR nome LIKE 'P-WINTER CUP%');
      DELETE FROM liste_torneo WHERE nome LIKE '$P%' OR nome LIKE 'P-WINTER CUP%';
@@ -72,7 +76,7 @@ TID=$(printf '%s' "$R" | python3 -c "import sys,json;print(json.load(sys.stdin).
 echo "torneo $TID"
 
 post /tornei/$TID/gare "{\"categoria_id\":$CATP,\"numero\":1,\"avversario\":\"Real Junior\",\"data\":\"2026-12-18\",\"ora\":\"09:30\",\"ora_appuntamento\":\"08:45\",\"campo\":\"Campo 1\",\"indirizzo\":\"Via dello Sport 4\"}" >/dev/null
-post /tornei/$TID/gare "{\"categoria_id\":$CATP,\"numero\":2,\"avversario\":\"Atletico Sud\",\"data\":\"2026-12-18\",\"ora\":\"11:00\",\"ora_appuntamento\":\"10:15\",\"campo\":\"Campo 2\"}" >/dev/null
+G2=$(post /tornei/$TID/gare "{\"categoria_id\":$CATP,\"numero\":2,\"avversario\":\"Atletico Sud\",\"data\":\"2026-12-18\",\"ora\":\"11:00\",\"ora_appuntamento\":\"10:15\",\"campo\":\"Campo 2\"}" | python3 -c "import sys,json;print(json.load(sys.stdin).get('id',''))")
 post /tornei/$TID/gare "{\"categoria_id\":$CATE,\"numero\":1,\"avversario\":\"Vecchia Guardia\",\"data\":\"2026-12-19\",\"ora\":\"15:00\",\"campo\":\"Campo 1\"}" >/dev/null
 # gara orfana: categoria NULL, il caso dei dati nati prima della migrazione. Dall'API non si puo'
 # creare (con due iscritte arriva un 400), quindi via SQL, che e' esattamente come esiste nel DB vero
@@ -80,14 +84,28 @@ q "INSERT INTO tornei_gare (torneo_id, numero, avversario, data, ora) VALUES ($T
 
 # giocatori veri sul foglio dei Pulcini (persone della societa' 1), per vedere il badge verde pieno.
 # persona_id e' un PARAMETRO DI QUERY, non un corpo JSON: mandarlo nel body risponde 422 "Field
-# required" e il foglio resta vuoto senza che nessuno se ne accorga
+# required" e il foglio resta vuoto senza che nessuno se ne accorga.
+# DEVONO essere della STESSA categoria della lista: dal 20/12/2026 la convocazione convoca solo da
+# lista, e il backend rifiuta un convocato fuori categoria prima ancora di guardare la lista. I
+# primi 3 id di societa' 1 erano di categorie a caso e il modal proponeva ragazzi che poi il
+# salvataggio rifiutava: il test sembrava rotto, ma era la semina sbagliata.
 LID=$(q "SELECT id FROM liste_torneo WHERE torneo_id=$TID AND categoria_id=$CATP")
-for id in $(q "SELECT id FROM persone WHERE societa_id=1 ORDER BY id LIMIT 3;"); do
+for id in $(q "SELECT id FROM persone WHERE societa_id=1 AND categoria_id=$CATP ORDER BY id LIMIT 3;"); do
   curl -s --max-time 25 -X POST "$D/liste-torneo/$LID/giocatori?persona_id=$id" -H "Authorization: Bearer $TOK" >/dev/null
 done
 
 # distacca il foglio degli Esordienti: e' il buco reale che la pagina deve dichiarare ("foglio assente")
 q "UPDATE liste_torneo SET torneo_id = NULL WHERE torneo_id = $TID AND categoria_id = $CATE;" >/dev/null
+
+# Il foglio del WEEKEND con dentro la seconda gara dei Pulcini: dal 15/12/2026 le gare di torneo dei
+# giorni del weekend stanno DENTRO il foglio del weekend, e la pagina Tornei deve SPENGERE il pulsante
+# Convoca su quelle gare (il "non mi salva" del 20/12/2026: il modal si apriva vuoto e il backend
+# rifiutava al salvataggio). Senza questo foglio, l'asserzione UI sul pulsante spento sarebbe verde
+# per assenza, non per regola.
+WID=$(post /weekend/ "{\"nome\":\"$P WEEKEND\",\"data_inizio\":\"2026-12-18\",\"data_fine\":\"2026-12-23\"}" | python3 -c "import sys,json;print(json.load(sys.stdin).get('id',''))")
+if [ -n "$WID" ] && [ -n "$G2" ]; then
+  post /convocazioni/ "{\"categoria_id\":$CATP,\"weekend_id\":$WID,\"data_inizio\":\"2026-12-18\",\"data_fine\":\"2026-12-23\",\"gare\":[{\"numero\":1,\"tornei_gara_id\":$G2,\"gara\":\"Atletico Sud ($P-WINTER CUP)\",\"data\":\"2026-12-18\",\"campo\":\"Campo 2\",\"giocatori\":[]}]}" >/dev/null
+fi
 
 echo "=== stato creato ==="
 echo "torneo_id=$TID  password_admin_demo=$PW"

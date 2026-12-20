@@ -216,6 +216,41 @@ def _controlla_giocatori_di_torneo(persona_ids, categoria_id, societa_id, db):
                 "stai convocando un ragazzo di un'altra squadra per questa gara"))
 
 
+def _controlla_lista_bloccata(persona_ids, torneo, categoria_id, db):
+    """Se il torneo ha una lista bloccata per questa categoria, si convoca solo da quella.
+
+    Perche' esiste: la lista e' il file consegnato all'organizzatore, la fonte ufficiale di chi
+    partecipa al torneo. Prima del 20/12/2026 chi convocava vedeva TUTTI i tesserati della
+    categoria e nessun controllo fermava un ragazzo fuori lista: l'iscrizione al torneo era
+    rispettata solo a mano. Il silenzio qui era un difetto, non una liberta'.
+
+    Se il torneo NON ha una lista per la categoria la funzione non dice niente: i tornei vecchi
+    (e quelli creati senza passare dalle liste) restano convocabili da tutto il roster della
+    categoria, com'era. Il vincolo nasce e muore con la lista bloccata.
+    """
+    if not persona_ids:
+        return
+    lista = db.execute(text(
+        "SELECT id, nome FROM liste_torneo WHERE torneo_id = :t AND categoria_id = :c "
+        "ORDER BY id LIMIT 1"), {"t": torneo.id, "c": categoria_id}).first()
+    if not lista:
+        return
+    fuori = db.execute(text(
+        "SELECT p.id, p.cognome, p.nome FROM persone p "
+        "WHERE p.id = ANY(:ids) AND NOT EXISTS ("
+        "  SELECT 1 FROM liste_torneo_giocatori lg "
+        "  WHERE lg.lista_id = :lid AND lg.persona_id = p.id) "
+        "ORDER BY p.cognome, p.nome"), {"ids": list(persona_ids), "lid": lista.id}).fetchall()
+    if fuori:
+        nomi = ", ".join(f"{r.cognome} {r.nome}" for r in fuori)
+        verbo = "e'" if len(fuori) == 1 else "sono"
+        articolo = "Il giocatore" if len(fuori) == 1 else "I giocatori"
+        raise HTTPException(status_code=400, detail=(
+            f"{articolo} {nomi} non {verbo} nella lista bloccata '{lista.nome}' "
+            f"del torneo '{torneo.nome}': si convoca solo dai giocatori iscritti a quella lista. "
+            "Per aggiungerlo, la lista si modifica da Liste Tornei"))
+
+
 def _crea_convocazione_torneo(data: ConvocazioneIn, db: Session, current_user: Utente):
     g, t = _gara_torneo_validata(data.tornei_gara_id, db, current_user)
     cat_id = _categoria_gara_torneo(g, t, db)
@@ -230,6 +265,7 @@ def _crea_convocazione_torneo(data: ConvocazioneIn, db: Session, current_user: U
     data_inizio = g.data or t.data_inizio
     giocatori = _giocatori_del_foglio(data)
     _controlla_giocatori_di_torneo([p for p, _, _ in giocatori], cat_id, t.societa_id, db)
+    _controlla_lista_bloccata([p for p, _, _ in giocatori], t, cat_id, db)
 
     # Idempotente per costruzione: un foglio per gara. Riaprire la convocazione due volte, o premere
     # "Convoca" due volte, non deve produrre un secondo foglio con meta' convocati — e' lo stesso motivo
@@ -299,6 +335,7 @@ def _aggiorna_convocazione_torneo(c: Convocazione, data: ConvocazioneIn, db: Ses
 
     giocatori = _giocatori_del_foglio(data)
     _controlla_giocatori_di_torneo([p for p, _, _ in giocatori], cat_id, t.societa_id, db)
+    _controlla_lista_bloccata([p for p, _, _ in giocatori], t, cat_id, db)
 
     c.note = data.note
     c.esclusioni = data.esclusioni
@@ -347,8 +384,28 @@ def lista(categoria_id: Optional[int] = None, tornei_gara_id: Optional[int] = No
     # discrimine "tornei_gara_id IS NULL" va tolto: sarebbe la query che esclude il risultato che hai
     # chiesto. Le due condizioni sono mutuamente esclusive per costruzione, non perche' conviene.
     if tornei_gara_id is not None:
-        where_torneo = "AND c.tornei_gara_id = :tg"
         params["tg"] = tornei_gara_id
+        # La gara vive in DUE famiglie di fogli: quelli intestati alla gara (convocazioni.tornei_gara_id,
+        # il foglio di torneo) e quelli del weekend che la hanno DENTRO (convocazione_gare.tornei_gara_id:
+        # dal 15/12/2026 le gare di torneo stanno dentro il foglio del weekend). Cercare solo nell'header
+        # restituiva vuoto per una gara gia' convocata nel weekend: il modal di Tornei si apriva cosi'
+        # VUOTO su una gara gia' convocata, il mister rifaceva il lavoro e al salvataggio il backend
+        # gli rispondeva che esisteva gia'. E' esattamente il "non mi salva" del 20/12/2026.
+        res = db.execute(text(f"""
+            SELECT c.id, c.weekend_id, c.data_inizio, c.data_fine, c.categoria_id, w.nome as weekend_nome
+            FROM convocazioni c
+            LEFT JOIN weekend w ON c.weekend_id = w.id
+            WHERE c.tornei_gara_id = :tg {where_cat} {where_soc}
+            UNION
+            SELECT c.id, c.weekend_id, c.data_inizio, c.data_fine, c.categoria_id, w.nome as weekend_nome
+            FROM convocazioni c
+            JOIN convocazione_gare cg ON cg.convocazione_id = c.id
+            LEFT JOIN weekend w ON c.weekend_id = w.id
+            WHERE cg.tornei_gara_id = :tg {where_cat} {where_soc}
+            ORDER BY data_inizio DESC
+        """), params)
+        rows = res.fetchall()
+        return [dict(r._mapping) for r in rows]
     else:
         # I fogli delle gare di torneo NON vanno nella lista del campionato. La pagina Convocazioni
         # raggruppa per weekend e mostra `weekend_nome`: un foglio di torneo ci apparirebbe come una riga
@@ -381,6 +438,15 @@ def dettaglio(cid: int, db: Session = Depends(get_db), current_user: Utente = De
     if societa_id and c.societa_id != societa_id:
         raise HTTPException(status_code=403, detail="Non autorizzato")
     gare = db.query(ConvocazioneGara).filter(ConvocazioneGara.convocazione_id == cid).order_by(ConvocazioneGara.numero).all()
+    # Il torneo di ogni gara di torneo del foglio: il frontend lo serve per risalire alla lista
+    # bloccata del torneo e limitare il selettore dei convocati a chi e' iscritto. Senza questo
+    # campo, riaperto un foglio salvato il selettore tornerebbe a proporre tutto il roster.
+    mappa_torneo = {}
+    ids_gare_torneo = [g.tornei_gara_id for g in gare if g.tornei_gara_id]
+    if ids_gare_torneo:
+        for r in db.execute(text("SELECT id, torneo_id FROM tornei_gare WHERE id = ANY(:ids)"),
+                            {"ids": ids_gare_torneo}).fetchall():
+            mappa_torneo[r.id] = r.torneo_id
     # Su un foglio di torneo `partita_id` e' NULL per costruzione, quindi i tre recuperi sotto non
     # scatterebbero comunque. Il flag c'e' lo stesso, e non e' ridondanza: rende esplicito che QUELLI
     # sono accessi alla tabella `partite` e che un foglio di torneo non deve leggerla nemmeno per
@@ -439,6 +505,7 @@ def dettaglio(cid: int, db: Session = Depends(get_db), current_user: Utente = De
 
         result_gare.append({
             "id": g.id, "partita_id": g.partita_id, "tornei_gara_id": g.tornei_gara_id,
+            "torneo_id": mappa_torneo.get(g.tornei_gara_id) if g.tornei_gara_id else None,
             "numero": g.numero, "gara": g.gara, "data": g.data,
             "campo": g.campo, "indirizzo": g.indirizzo, "appuntamento": g.appuntamento,
             "inizio_gara": g.inizio_gara, "allenatore": allenatore_val, "allenatori": g.allenatori or [],
@@ -734,6 +801,10 @@ def aggiorna(cid: int, data: ConvocazioneIn, db: Session = Depends(get_db), curr
             if cat_gara != c.categoria_id:
                 raise HTTPException(status_code=400, detail=(
                     f"La gara di torneo appartiene alla categoria {cat_gara}, non {c.categoria_id}"))
+            # La lista bloccata vale anche qui: la gara e' la stessa, e il file consegnato
+            # all'organizzatore non cambia in base alla pagina da cui si convoca. Senza questo
+            # controllo il foglio del weekend sarebbe la porta laterale per convocare fuori lista.
+            _controlla_lista_bloccata([gk.persona_id for gk in g.giocatori], g_torneo, cat_gara, db)
             gara = ConvocazioneGara(
                 convocazione_id=c.id, partita_id=None, tornei_gara_id=g.tornei_gara_id,
                 numero=g.numero, gara=g.gara or (g_t.avversario or f"Gara {g_t.numero or 1}"),

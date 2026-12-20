@@ -48,7 +48,7 @@ fi
 
 echo
 echo "--- apro la pagina con Chrome headless ---"
-node "$DIR/ui_convocazioni_torneo.cjs" "$PW"
+node "$DIR/ui_convocazioni_torneo.cjs" "$PW" "" "" "$TID"
 RC=$?
 
 # La verita' dietro i verdi a schermo: il browser dice che il foglio mostra due convocati, il DB dice

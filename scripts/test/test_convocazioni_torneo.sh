@@ -472,6 +472,53 @@ ck "e l'admin puo' cancellarlo" "$(del_cod "$D/convocazioni/$CWID" "$T_ADMIN")" 
 ck "  cancellato davvero" "$(q "SELECT count(*) FROM convocazioni WHERE id=$CWID")" "0"
 
 echo
+echo "=== 16. la lista bloccata comanda su chi si puo' convocare ==="
+# Dal 20/12/2026: la lista del torneo e' il file consegnato all'organizzatore, la fonte ufficiale di
+# chi partecipa. Prima chi convocava vedeva TUTTI i tesserati della categoria e nessun controllo
+# fermava un ragazzo fuori lista: l'iscrizione al torneo era rispettata solo a mano (su PROD gli 11
+# della ROCCA DI PAPA e i 12 di Fiumicino erano giusti per fortuna, non per regola).
+#
+# La lista nasce QUI e vale solo da qui in poi: le sezioni 1-15 hanno messo G3 nel foglio di GA, e
+# con una lista esistente quelle scritture sarebbero diventate 400. Quindi prima si svuotano i fogli
+# delle gare di questo torneo, poi si crea la lista (G1 e G2 dentro, G3 FUORI: e' lui il ragazzo da
+# rifiutare), e si riparte.
+q "DELETE FROM convocazione_giocatori WHERE gara_id IN (SELECT id FROM convocazione_gare WHERE convocazione_id IN (SELECT id FROM convocazioni WHERE tornei_gara_id IN ($GA,$GC)));
+   DELETE FROM convocazione_gare WHERE convocazione_id IN (SELECT id FROM convocazioni WHERE tornei_gara_id IN ($GA,$GC));
+   DELETE FROM convocazioni WHERE tornei_gara_id IN ($GA,$GC);" >/dev/null
+q "INSERT INTO liste_torneo (nome, categoria_id, societa_id, torneo_id, creato_il)
+   VALUES ('${P}LISTA', $CA, $SOC, $TID, NOW());" >/dev/null
+LID=$(q "SELECT id FROM liste_torneo WHERE nome='${P}LISTA'")
+q "INSERT INTO liste_torneo_giocatori (lista_id, persona_id, ordine) VALUES ($LID,$G1,1),($LID,$G2,2);" >/dev/null
+if [ -z "$LID" ]; then echo "  FAIL prerequisito: creazione lista bloccata di prova"; echo "  $pass passati, $((fail+1)) falliti"; exit 1; fi
+
+CIDL=$(post_id "$D/convocazioni/" "{\"categoria_id\":$CA,\"tornei_gara_id\":$GA,\"data_inizio\":\"2026-12-19\",\"giocatori\":[{\"persona_id\":$G1,\"posizione\":1}]}" "$T_MISTER")
+ck "un giocatore DENTRO la lista si convoca" "$([ -n "$CIDL" ] && echo si || echo no)" "si"
+RC=$(post_cod "$D/convocazioni/" "{\"categoria_id\":$CA,\"tornei_gara_id\":$GA,\"data_inizio\":\"2026-12-19\",\"giocatori\":[{\"persona_id\":$G3,\"posizione\":1}]}" "$T_MISTER")
+ck "un giocatore FUORI lista viene rifiutato" "$RC" "400"
+DET16=$(det -X POST "$D/convocazioni/" -H "Content-Type: application/json" -H "Authorization: Bearer $T_MISTER" -d "{\"categoria_id\":$CA,\"tornei_gara_id\":$GA,\"data_inizio\":\"2026-12-19\",\"giocatori\":[{\"persona_id\":$G3,\"posizione\":1}]}")
+ck "il messaggio nomina la lista bloccata" "$(printf '%s' "$DET16" | grep -oc "lista bloccata")" "1"
+ck "e il ragazzo fuori lista non e' arrivato a terra" \
+   "$(q "SELECT count(*) FROM convocazione_giocatori WHERE persona_id=$G3")" "0"
+RC=$(put_cod "$D/convocazioni/$CIDL" "{\"categoria_id\":$CA,\"tornei_gara_id\":$GA,\"data_inizio\":\"2026-12-19\",\"giocatori\":[{\"persona_id\":$G3,\"posizione\":1}]}" "$T_MISTER")
+ck "il PUT rifiuta lo stesso ragazzo fuori lista" "$RC" "400"
+RC=$(put_cod "$D/convocazioni/$CIDL" "{\"categoria_id\":$CA,\"tornei_gara_id\":$GA,\"data_inizio\":\"2026-12-19\",\"giocatori\":[{\"persona_id\":$G1,\"posizione\":1},{\"persona_id\":$G2,\"posizione\":2}]}" "$T_MISTER")
+ck "il PUT accetta i due giocatori in lista" "$RC" "200"
+ck "e il foglio ha entrambi" \
+   "$(q "SELECT count(*) FROM convocazione_giocatori WHERE gara_id=(SELECT id FROM convocazione_gare WHERE convocazione_id=$CIDL)")" "2"
+# Il torneo ha una lista SOLO per la categoria A: su una gara della categoria B il vincolo non c'e',
+# e convocare un tesserato della B deve restare possibile (il vincolo nasce e muore con la lista).
+# La gara nasce qui perche' la GC della sezione 12 e' stata cancellata dal calendario (l'ON DELETE
+# CASCADE e' proprio quello che quella sezione prova): riusarla sarebbe un 404 che sembrerebbe il
+# difetto sbagliato.
+GFB=$(post_id "$D/tornei/$TID/gare" "{\"categoria_id\":$CB,\"numero\":8,\"avversario\":\"${P}SenzaLista\",\"data\":\"2026-12-20\",\"ora\":\"12:00\"}" "$T_MISTER")
+if [ -z "$GFB" ]; then echo "  FAIL prerequisito: creazione gara senza lista di prova"; echo "  $pass passati, $((fail+1)) falliti"; exit 1; fi
+CIDLB=$(post_id "$D/convocazioni/" "{\"categoria_id\":$CB,\"tornei_gara_id\":$GFB,\"data_inizio\":\"2026-12-20\",\"giocatori\":[{\"persona_id\":$GB,\"posizione\":1}]}" "$T_MISTER")
+ck "una gara del torneo SENZA lista per la sua categoria convoca ancora dai tesserati" "$([ -n "$CIDLB" ] && echo si || echo no)" "si"
+# La ricerca per gara trova il foglio (ramo header dell'UNION: convocazioni.tornei_gara_id)
+ck "la ricerca per gara trova il foglio di torneo" \
+   "$(contiene_id "$D/convocazioni/?tornei_gara_id=$GA" "$T_MISTER" "$CIDL")" "si"
+
+echo
 echo "=== pulizia ==="
 pulisci
 # Un conteggio COMPOSITO che dice "2" senza dire dove non e' una prova: e' la stessa trappola del
@@ -481,6 +528,7 @@ for t in "categorie:SELECT count(*) FROM categorie WHERE nome LIKE '$P%'" \
          "tornei:SELECT count(*) FROM tornei WHERE nome LIKE '$P%'" \
          "tornei_gare:SELECT count(*) FROM tornei_gare WHERE torneo_id IN (SELECT id FROM tornei WHERE nome LIKE '$P%')" \
          "tornei_categorie:SELECT count(*) FROM tornei_categorie WHERE torneo_id IN (SELECT id FROM tornei WHERE nome LIKE '$P%')" \
+         "liste_torneo:SELECT count(*) FROM liste_torneo WHERE nome LIKE '$P%'" \
          "convocazioni:SELECT count(*) FROM convocazioni WHERE categoria_id IN (SELECT id FROM categorie WHERE nome LIKE '$P%')" \
          "persone:SELECT count(*) FROM persone WHERE cognome LIKE '$P%'" \
          "utenti:SELECT count(*) FROM utenti WHERE username LIKE '$U%'" \

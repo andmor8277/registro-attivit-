@@ -98,10 +98,12 @@ export const applyDefaultWeekCampi = (dataInizio, societaId) => {
 export const salvaAssegnazioniSettimanaCampi = (data) => api.post('/campi/assegnazioni/settimana', data)
 export const salvaAssegnazioniWeekendCampi = (data) => api.post('/campi/assegnazioni/weekend', data)
 
-export const getListeTorneo = (categoriaId, societaId) => {
+export const getListeTorneo = (categoriaId, societaId, torneoId) => {
   const params = new URLSearchParams()
   if (categoriaId) params.append('categoria_id', categoriaId)
   if (societaId) params.append('societa_id', societaId)
+  // Il torneo restringe alla SUA lista bloccata: e' il roster da cui si convoca una gara di torneo
+  if (torneoId) params.append('torneo_id', torneoId)
   const qs = params.toString()
   return api.get('/liste-torneo/' + (qs ? `?${qs}` : ''))
 }
