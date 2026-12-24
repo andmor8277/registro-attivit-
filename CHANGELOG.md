@@ -579,3 +579,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Convocazioni: export PDF e JPEG della singola gara dal pannello della gara (stesso documento del foglio intero, nome file con la data della gara)
+
+## [7.27.6] - 2026-12-24
+
+### Added
+- Login mobile: App Links verificati per il ritorno da Google OAuth (l'app si apre dal redirect, senza pagina browser bloccata da Chrome) + cache Gradle persistente
