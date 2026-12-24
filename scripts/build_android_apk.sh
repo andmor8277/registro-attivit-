@@ -58,6 +58,7 @@ fi
 # cosa restituisce il DNS e dal fatto che la rete locale abbia l'IPv6, e fallisce a meta' build.
 $CONTAINER_BIN run --rm $USERNS_FLAGS \
     -v "$ROOT_DIR/frontend:/frontend${VOLUME_FLAGS}" \
+    -v thof-gradle-cache:/tmp/.gradle \
     -w /frontend/android \
     -e GRADLE_USER_HOME=/tmp/.gradle \
     -e JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true -Djava.net.preferIPv6Addresses=false" \
