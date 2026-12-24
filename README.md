@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.27.4**.
+La versione attuale è **v7.27.5**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -120,6 +120,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.27.5 (2026-12-24)
+
+- Convocazioni: export PDF e JPEG della singola gara dal pannello della gara (stesso documento del foglio intero, nome file con la data della gara)
 ### 🎉 Novità v7.27.4 (2026-12-20)
 
 - Panoramica: tutte le gare in programma (la finestra sulla prima gara nascondeva il resto) e casa/trasferta delle gare di torneo decisa dal campo (prima: sempre In casa)

@@ -574,3 +574,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Panoramica: tutte le gare in programma (la finestra sulla prima gara nascondeva il resto) e casa/trasferta delle gare di torneo decisa dal campo (prima: sempre In casa)
+
+## [7.27.5] - 2026-12-24
+
+### Added
+- Convocazioni: export PDF e JPEG della singola gara dal pannello della gara (stesso documento del foglio intero, nome file con la data della gara)
