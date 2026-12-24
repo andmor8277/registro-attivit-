@@ -584,3 +584,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Login mobile: App Links verificati per il ritorno da Google OAuth (l'app si apre dal redirect, senza pagina browser bloccata da Chrome) + cache Gradle persistente
+
+## [7.27.7] - 2026-12-24
+
+### Added
+- Fix login app: il filtro App Links intercettava anche l'URL di authorize (l'app si riapriva invece del browser); ora intercetta solo il ritorno di Google

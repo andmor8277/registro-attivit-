@@ -91,7 +91,7 @@ Il sistema include una procedura automatizzata di backup remoto cifrato su repos
 ## 📦 Release
 
 <!-- RELEASE_INFO -->
-La versione attuale è **v7.27.6**.
+La versione attuale è **v7.27.7**.
 
 Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
@@ -122,6 +122,10 @@ Leggi il [CHANGELOG](CHANGELOG.md) per tutte le novità delle release.
 
 
 
+
+### 🎉 Novità v7.27.7 (2026-12-24)
+
+- Fix login app: il filtro App Links intercettava anche l'URL di authorize (l'app si riapriva invece del browser); ora intercetta solo il ritorno di Google
 ### 🎉 Novità v7.27.6 (2026-12-24)
 
 - Login mobile: App Links verificati per il ritorno da Google OAuth (l'app si apre dal redirect, senza pagina browser bloccata da Chrome) + cache Gradle persistente
