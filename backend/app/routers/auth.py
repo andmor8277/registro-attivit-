@@ -10,6 +10,9 @@ from datetime import datetime, timedelta, date, timezone
 from pydantic import BaseModel
 from typing import Optional, List
 from urllib.parse import urlencode
+import hashlib
+import hmac
+import secrets
 from ..database import get_db
 from ..models import Utente, UtenteCategoria, Categoria, Invito, Societa
 from ..rate_limit import limiter
@@ -490,8 +493,9 @@ def verify_gdpr(
 @router.get("/google/authorize")
 def google_authorize(request: Request, invito: Optional[str] = Query(None), mobile: Optional[bool] = Query(False), db: Session = Depends(get_db)):
     """Redirect to Google OAuth. Pass ?invito=token to link invitation."""
-    # CSRF state: random, salvato in cookie httpOnly, verificato in callback
-    state = ("mob_" + secrets.token_urlsafe(32)) if mobile else secrets.token_urlsafe(32)
+    # CSRF state: autofirmato (random + scadenza + HMAC). Nel flusso browser lo verifica anche
+    # col cookie; nel flusso app (App Links) il cookie non c'e' e resta la firma.
+    state = _state_firmato(mobile)
     login_hint = None
     if invito:
         invito_row = get_invitation(db, invito)
@@ -546,6 +550,37 @@ def google_authorize(request: Request, invito: Optional[str] = Query(None), mobi
     return resp
 
 
+def _state_firmato(mobile: bool) -> str:
+    """State OAuth autofirmato: random + scadenza + HMAC con il SECRET del server.
+
+    Perche' esiste: nel flusso browser il callback verifica lo state col cookie (stesso browser,
+    stesso barattolo di cookie). Nel flusso APP (App Links: il redirect di Google apre l'APK
+    direttamente) il cookie sta nel Chrome di sistema e l'app non lo ha: l'unica verifica
+    possibile e' che lo state stesso porti la prova di essere nato da NOI. Firma + scadenza a
+    10 minuti: un attaccante non puo' fabbricarsi uno state valido, e uno rubato muore presto.
+    """
+    raw = f"{secrets.token_urlsafe(16)}.{int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp())}"
+    corpo = ("mob_" if mobile else "") + raw
+    sig = hmac.new(SECRET_KEY.encode(), corpo.encode(), hashlib.sha256).hexdigest()[:32]
+    return f"{corpo}.{sig}"
+
+
+def _state_valido(state: str) -> bool:
+    """Verifica lo state autofirmato senza cookie (flusso app via App Links)."""
+    if not state or state.count(".") < 2:
+        return False
+    corpo, sig = state.rsplit(".", 1)
+    atteso = hmac.new(SECRET_KEY.encode(), corpo.encode(), hashlib.sha256).hexdigest()[:32]
+    if not secrets.compare_digest(sig, atteso):
+        return False
+    try:
+        raw = corpo[4:] if corpo.startswith("mob_") else corpo
+        exp = int(raw.rsplit(".", 1)[1])
+        return exp >= int(datetime.now(timezone.utc).timestamp())
+    except (ValueError, IndexError):
+        return False
+
+
 def _clear_oauth_cookies(resp):
     resp.delete_cookie("oauth_state", path="/")
     resp.delete_cookie("oauth_invito", path="/")
@@ -567,8 +602,15 @@ async def google_callback(
     cookie_state = request.cookies.get("oauth_state")
     is_mobile = (state and state.startswith("mob_")) or request.cookies.get("oauth_mobile") == "1"
 
-    # Verifica CSRF: il parametro state deve corrispondere al cookie
-    if not cookie_state or not state or cookie_state != state:
+    # Verifica CSRF: nel flusso browser il parametro state deve corrispondere al cookie. Nel
+    # flusso APP (App Links: il redirect di Google apre l'APK direttamente) il cookie sta nel
+    # Chrome di sistema e l'app non lo ha: vale la firma dello state, che solo il server sa
+    # fabbricare e che scade in 10 minuti. Un 400 qui e' "sessione scaduta o non valida".
+    if cookie_state and cookie_state == state:
+        pass  # flusso browser: coppia cookie/parametro intatta
+    elif _state_valido(state):
+        print("Google OAuth: callback senza cookie ma con state firmato valido (flusso app)")
+    else:
         print("Google OAuth: callback state mismatch")
         raise HTTPException(status_code=400, detail="Richiesta non valida (sessione scaduta o non valida)")
 

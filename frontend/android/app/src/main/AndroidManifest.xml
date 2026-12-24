@@ -39,6 +39,18 @@
                 <data android:scheme="it.thof.app" />
             </intent-filter>
 
+            <!-- App Links: il redirect di Google (https://thof.crickethouse.mywire.org/registrazione?code=...)
+                 apre l'APK DIRETTAMENTE, senza pagina browser da bloccare. Chrome blocca sempre piu'
+                 spesso le navigazioni automatiche verso scheme custom (it.thof.app://) senza tocco
+                 dell'utente: gli App Links verificati sono esenti. La verifica richiede
+                 /.well-known/assetlinks.json servito dal dominio con l'impronta del certificato. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="thof.crickethouse.mywire.org" />
+            </intent-filter>
+
         </activity>
 
         <!-- Override tema per evitare schermata nera su CustomTabs/BrowserControllerActivity su Android datati -->

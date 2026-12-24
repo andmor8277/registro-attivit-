@@ -554,7 +554,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useStore } from './store.js'
 import { useRouter, useRoute } from 'vue-router'
-import { getStagioni, changePassword, getInfortuni, getMe, getSocietaById, getUploadUrl, getCategorie, isParentCategory } from './api/index.js'
+import { getStagioni, changePassword, getInfortuni, getMe, getSocietaById, getUploadUrl, getCategorie, isParentCategory, googleCallback } from './api/index.js'
 import { caricaUtente } from './core/router.js'
 import { App as CapApp } from '@capacitor/app'
 import { Browser } from '@capacitor/browser'
@@ -786,7 +786,13 @@ async function loadStagione() {
 
 async function handleDeepUrl(urlStr) {
   if (!urlStr) return
-  if (!urlStr.includes('it.thof.app') && !urlStr.includes('intent://') && !urlStr.includes('token=')) return
+  // App Links: il redirect di Google (https://.../registrazione?code=..&state=..) apre l'APK
+  // direttamente — niente pagina browser, niente blocco Chrome sulle navigazioni automatiche
+  // verso scheme custom. Il callback lo completa QUI dentro l'app: lo state e' autofirmato dal
+  // server (il cookie oauth_state sta nel Chrome di sistema, l'app non lo ha).
+  const eCallbackAppLinks = urlStr.startsWith('https://') && urlStr.includes('/registrazione')
+    && urlStr.includes('code=') && urlStr.includes('state=')
+  if (!eCallbackAppLinks && !urlStr.includes('it.thof.app') && !urlStr.includes('intent://') && !urlStr.includes('token=')) return
   try {
     await Browser.close()
   } catch (e) {}
@@ -799,6 +805,34 @@ async function handleDeepUrl(urlStr) {
     const authToken = params.get('token')
     const authError = params.get('error')
     const regToken = params.get('reg_token')
+
+    if (eCallbackAppLinks && !authToken) {
+      const res = await googleCallback(params.get('code'), params.get('state'))
+      const d = res?.data || {}
+      if (d.requires_registration) {
+        // Nuovo utente da invito: la scheda di registrazione si apre dentro l'app, con gli
+        // stessi dati che Registrazione.vue si salva in sessione quando lavora nel browser.
+        sessionStorage.setItem('google_registrazione', JSON.stringify(d))
+        sessionStorage.setItem('is_mobile_oauth', '1')
+        router.push('/registrazione')
+      } else if (d.access_token) {
+        setToken(d.access_token)
+        const me = await getMe()
+        setUtenteAttivo(me.data)
+        if (me.data.societa_id) {
+          try {
+            const sRes = await getSocietaById(me.data.societa_id)
+            setSocietaAttiva(sRes.data)
+          } catch (e) {
+            console.error('Errore caricamento società:', e)
+          }
+        }
+        router.push('/')
+      } else {
+        toast.error(d.detail || 'Accesso non completato')
+      }
+      return
+    }
 
     if (authToken) {
       setToken(authToken)

@@ -1,0 +1,10 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "it.thof.app",
+    "sha256_cert_fingerprints": [
+      "F6:82:C6:90:9F:0C:49:5F:F3:3A:EF:10:7B:61:AF:75:27:6F:79:05:E5:42:8C:13:10:44:C7:C9:A4:E8:BC:A2"
+    ]
+  }
+}]
