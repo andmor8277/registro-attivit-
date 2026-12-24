@@ -125,7 +125,8 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
               Scouting
             </button>
-            <button class="btn btn-primary" @click="esportaPDF()" :disabled="esportandoJpeg">
+            <button class="btn btn-primary" @click="esportaPDF()" :disabled="esportandoJpeg"
+                    title="Esporta TUTTO il foglio (tutte le gare del weekend) in PDF. Per la singola partita usa i bottoni PDF/JPG nel pannello della gara">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V6a6 6 0 0112 0v3"/><rect x="4" y="9" width="16" height="12" rx="2"/><path d="M12 14v3"/></svg>
               Foglio convocazione (PDF)
             </button>
@@ -133,7 +134,7 @@
                  documento costruito per il PDF. Serve perche' in chat una immagine si apre da sola,
                  mentre il PDF va scaricato e aperto. Il PDF resta il file giusto per stampare -->
             <button class="btn btn-ghost" @click="esportaJPEG()" :disabled="esportandoJpeg"
-                    :title="esportandoJpeg ? 'Sto preparando l\'immagine…' : 'Condividi il foglio come immagine (WhatsApp, messaggi): e\' l\'immagine del PDF. Si salva come .jpg'">
+                    :title="esportandoJpeg ? 'Sto preparando l\'immagine…' : 'Condividi TUTTO il foglio come immagine (WhatsApp, messaggi): e\' l\'immagine del PDF. Si salva come .jpg. Per la singola partita usa i bottoni PDF/JPG nel pannello della gara'">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
               {{ esportandoJpeg ? 'Genero…' : 'Foglio convocazione (immagine)' }}
             </button>
@@ -167,6 +168,20 @@
                 </div>
                 <div class="card-header-actions">
                   <span class="conv-count">{{ countAssigned(garaAttiva) }} convocati</span>
+                  <!-- Export della SINGOLA gara: NON e' una seconda impaginazione, e' la stessa
+                       esportaFoglioConvocazione con una sola gara dentro — lo stesso documento che
+                       produce il modal di Tornei per il suo foglio a gara singola. La JPEG resta
+                       l'immagine degli stessi byte del PDF. -->
+                  <button class="btn-export-gara" @click="esportaGara('pdf')" :disabled="esportandoJpeg"
+                          title="Esporta SOLO questa partita in PDF (il bottone in alto esporta tutto il foglio)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="11" height="11"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    PDF
+                  </button>
+                  <button class="btn-export-gara" @click="esportaGara('jpeg')" :disabled="esportandoJpeg"
+                          :title="esportandoJpeg ? 'Sto preparando l\'immagine…' : 'Esporta SOLO questa partita come immagine, per WhatsApp e messaggi: e\' l\'immagine del suo PDF'">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="11" height="11"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                    JPG
+                  </button>
                   <button v-if="convocazione?.gare?.length > 1" class="btn-remove-gara" @click="rimuoviGara(activeGaraIdx)" title="Rimuovi questa partita dal weekend">Rimuovi Gara</button>
                 </div>
               </div>
@@ -1754,6 +1769,35 @@ function esportaJPEG() {
   return esportaPDF('jpeg')
 }
 
+// L'export della SINGOLA gara, dal pannello della gara stessa. NON e' una seconda impaginazione:
+// e' la stessa `esportaFoglioConvocazione` con una sola gara dentro — lo stesso documento che
+// produce il modal di Tornei per il suo foglio a gara singola (portrait fino a 20 righe, tabelle
+// a una colonna). Il nome del file dice QUALE gara: due export dello stesso weekend che si
+// chiamano uguali finiscono in cartella con un (1) appeso e nessuno sa piu' qual e' quale.
+async function esportaGara(formato = 'pdf') {
+  if (esportandoJpeg.value) return
+  const g = garaAttiva.value
+  if (!g) return
+  if (formato === 'jpeg') esportandoJpeg.value = true
+  try {
+    const categoriaNome = (categoriaAttiva.value?.nome || 'Categoria').replace(/[/\\?%*:|"<>]/g, '_')
+    const dataGara = g.data || convocazione.value?.data_inizio || ''
+    const dataNome = dataGara ? dataGara.split('-').reverse().join('-') : 'data'
+    await esportaFoglioConvocazione({
+      convocazione: { ...convocazione.value, gare: [g] },
+      persone: persone.value,
+      societa: societaAttiva.value,
+      categoria: categoriaAttiva.value,
+      stagione: stagioneCorrente.value,
+      etichettaAllenatori: getAllenatoriLabel,
+      nomeFile: `Convocazione_${categoriaNome}_${dataNome}.pdf`,
+      formato,
+    })
+  } finally {
+    esportandoJpeg.value = false
+  }
+}
+
 async function elimina() {
   if (!convocazioneId.value) return
   if (!(await conferma({ titolo: 'Eliminare convocazione', messaggio: 'Il foglio di convocazione verrà eliminato.', confermaLabel: 'Elimina', pericoloso: true }))) return
@@ -2093,6 +2137,31 @@ onMounted(async () => {
 .btn-remove-gara:hover {
   background: #dc2626;
   color: #fff;
+}
+
+/* Export della singola gara: stesso formato di btn-remove-gara ma azzurro, per distinguerlo
+   dall'azione distruttiva e dai bottoni del foglio intero in alto. */
+.btn-export-gara {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(37, 99, 235, 0.08);
+  color: #2563eb;
+  border: 1px solid rgba(37, 99, 235, 0.2);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.btn-export-gara:hover {
+  background: #2563eb;
+  color: #fff;
+}
+.btn-export-gara:disabled {
+  opacity: 0.5;
+  cursor: wait;
 }
 
 .editor-actions { display: flex; gap: 0.5rem; margin-left: auto; }
