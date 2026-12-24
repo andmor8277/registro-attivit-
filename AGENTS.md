@@ -13,6 +13,10 @@ Sistema di gestione multi-società per società sportive dilettantistiche (calci
 Vue 3 + Vite (frontend) | FastAPI + SQLAlchemy (backend) | PostgreSQL 16 | Docker Compose
 
 ## Commands
+
+### Ottimizzazioni del percorso di rilascio (24/12/2026)
+- **SSH multiplexing** in `~/.ssh/config` per `192.168.178.133` e `.132` (`ControlMaster auto` + `ControlPersist 10m`): la suite apre oltre mille SSH a release (uno per query) e ogni chiamata ora riusa il master (~80ms contro ~300-500ms via tunnel). Se un SSH sembra appeso, prima di sospettare la rete controlla il master: `ssh -O check root@192.168.178.133`, e per ucciderlo `ssh -O exit ...` — un master morto trascina le sessioni multiplexate.
+- **Cache Gradle persistente** (`scripts/build_android_apk.sh`): volume `thof-gradle-cache:/tmp/.gradle` — la prima build lo popola, le successive ricompilano solo il cambiato (prima ogni build ripartiva col cache vuoto e riscaricava tutto: 5-10 min).
 ```bash
 ./start_dev.sh                     # Local dev: PG (5433) + uvicorn (8000) + vite (5173) via tmux
 ./deploy_dev.sh                    # Dev (192.168.178.133): sync + build + test su DEV prima di prod
